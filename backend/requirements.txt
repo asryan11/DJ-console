@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+python-multipart
+librosa
+soundfile
+numpy
+scipy
+demucs
+torch
+torchaudio
+imageio-ffmpeg
+pytest
+httpx
