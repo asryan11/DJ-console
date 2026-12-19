@@ -29,9 +29,9 @@ if not errorlevel 1 (
     exit /b 0
 )
 
-echo Starting PulseDeck DJ Server...
+echo Starting PulseDeck DJ Server (Local + Wi-Fi LAN)...
 set "PYTHONPATH=%BACKEND_DIR%"
-start "PulseDeck DJ Server" /D "%BACKEND_DIR%" /MIN "%VENV_PYTHON%" -m uvicorn dj_server.app:app --host 127.0.0.1 --port 8000
+start "PulseDeck DJ Server" /D "%BACKEND_DIR%" /MIN "%VENV_PYTHON%" -m uvicorn dj_server.app:app --host 0.0.0.0 --port 8000
 if errorlevel 1 (
     echo [ERROR] Failed to launch the PulseDeck DJ Server process.
     goto :fail
@@ -45,8 +45,16 @@ if errorlevel 1 (
     goto :fail
 )
 
+echo.
+echo PulseDeck is running!
+echo   This laptop : %SERVER_URL%
+for /f "delims=" %%I in ('"%VENV_PYTHON%" -c "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.connect(('8.8.8.8',80)); print(s.getsockname()[0]); s.close()" 2^>nul') do (
+    echo   Wi-Fi / LAN : http://%%I:8000
+)
+echo.
 echo Opening %SERVER_URL% in your default browser...
 start "" "%SERVER_URL%"
+pause
 exit /b 0
 
 :fail
