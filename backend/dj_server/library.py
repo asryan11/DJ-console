@@ -49,19 +49,39 @@ class LibraryService:
         seen_paths: set[Path] = set()
 
         for raw_folder in target_folders:
-            folder = Path(raw_folder).expanduser().resolve()
-            if not folder.is_dir():
+            try:
+                folder = Path(raw_folder).expanduser().resolve()
+                is_dir = folder.is_dir()
+            except OSError as exc:
+                logger.warning("Skipping inaccessible music folder %s: %s", raw_folder, exc)
+                continue
+            if not is_dir:
                 logger.warning("Skipping non-existent music folder: %s", folder)
                 continue
-            for candidate in sorted(folder.rglob("*"), key=lambda p: str(p).lower()):
-                if not candidate.is_file():
-                    continue
-                if candidate.suffix.lower() not in SUPPORTED_EXTENSIONS:
-                    continue
-                resolved = candidate.resolve()
-                if resolved not in seen_paths:
-                    seen_paths.add(resolved)
-                    discovered_paths.append(resolved)
+
+            def _on_walk_error(exc: OSError) -> None:
+                logger.warning("Skipping unreadable directory during scan: %s", exc)
+
+            folder_candidates: list[Path] = []
+            for root, dirnames, filenames in os.walk(folder, onerror=_on_walk_error):
+                dirnames.sort(key=str.lower)
+                for name in sorted(filenames, key=str.lower):
+                    candidate = Path(root) / name
+                    if candidate.suffix.lower() not in SUPPORTED_EXTENSIONS:
+                        continue
+                    try:
+                        if not candidate.is_file():
+                            continue
+                        resolved = candidate.resolve()
+                    except OSError as exc:
+                        logger.warning("Skipping inaccessible audio entry %s: %s", candidate, exc)
+                        continue
+                    if resolved not in seen_paths:
+                        seen_paths.add(resolved)
+                        folder_candidates.append(resolved)
+
+            folder_candidates.sort(key=lambda p: str(p).lower())
+            discovered_paths.extend(folder_candidates)
 
         tracks: list[TrackMetadata] = []
         seen_ids: set[str] = set()

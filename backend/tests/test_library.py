@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -185,3 +186,46 @@ def test_cors_and_static_dist_mounting(tmp_path: Path, monkeypatch: pytest.Monke
     spa_res = client.get("/")
     assert spa_res.status_code == 200
     assert "DJ Console" in spa_res.text
+
+
+def test_scan_skips_inaccessible_directories_and_entries(
+    tmp_path: Path, sample_wav: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    music_dir = tmp_path / "music"
+    restricted_dir = music_dir / "restricted"
+    accessible_dir = music_dir / "accessible"
+    restricted_dir.mkdir(parents=True)
+    accessible_dir.mkdir(parents=True)
+
+    wav_bytes = sample_wav.read_bytes()
+    (accessible_dir / "good track.wav").write_bytes(wav_bytes)
+    broken_entry = accessible_dir / "broken_junction.wav"
+    broken_entry.write_bytes(wav_bytes)
+
+    real_scandir = os.scandir
+
+    def _mock_scandir(path="."):
+        if Path(path).resolve() == restricted_dir.resolve():
+            raise PermissionError(13, "Access is denied", str(path))
+        return real_scandir(path)
+
+    real_is_file = Path.is_file
+
+    def _mock_is_file(self: Path, *args, **kwargs) -> bool:
+        if self.name == "broken_junction.wav":
+            raise OSError(1921, "The name of the file cannot be resolved by the system", str(self))
+        return real_is_file(self, *args, **kwargs)
+
+    monkeypatch.setattr(os, "scandir", _mock_scandir)
+    monkeypatch.setattr(Path, "is_file", _mock_is_file)
+
+    client = TestClient(create_app(_make_settings(tmp_path, [music_dir])))
+    with caplog.at_level("WARNING"):
+        res = client.post("/api/tracks/scan", json={"folders": [str(music_dir)]})
+
+    assert res.status_code == 200
+    tracks = res.json()
+    assert len(tracks) == 1
+    assert tracks[0]["title"] == "good track"
+    assert any("Skipping unreadable directory" in rec.message for rec in caplog.records)
+    assert any("Skipping inaccessible audio entry" in rec.message for rec in caplog.records)
