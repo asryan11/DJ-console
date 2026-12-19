@@ -1,0 +1,9 @@
+.superpowers/
+.djcache/
+backend/.venv/
+backend/**/__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/dist/
+.DS_Store
+Thumbs.db
