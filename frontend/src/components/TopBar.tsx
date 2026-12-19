@@ -7,6 +7,16 @@ interface TopBarProps {
   masterVolume: number;
   onMasterVolumeChange: (value: number) => void;
   onEnsureAudio: () => Promise<void>;
+  isRecording: boolean;
+  recordingSeconds: number;
+  onToggleRecording: () => void;
+}
+
+function formatRecTime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 }
 
 const SHORTCUTS: readonly { key: string; action: string }[] = [
@@ -18,7 +28,14 @@ const SHORTCUTS: readonly { key: string; action: string }[] = [
   { key: "1 – 4", action: "Trigger Sampler Pads 1–4" },
 ];
 
-export function TopBar({ masterVolume, onMasterVolumeChange, onEnsureAudio }: TopBarProps) {
+export function TopBar({
+  masterVolume,
+  onMasterVolumeChange,
+  onEnsureAudio,
+  isRecording,
+  recordingSeconds,
+  onToggleRecording,
+}: TopBarProps) {
   const [headphoneMode, setHeadphoneMode] = useState<HeadphoneMode>("single");
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
@@ -170,6 +187,17 @@ export function TopBar({ masterVolume, onMasterVolumeChange, onEnsureAudio }: To
               </>
             )}
           </div>
+
+          <button
+            type="button"
+            className={`btn btn-rec ${isRecording ? "recording" : ""}`}
+            onClick={onToggleRecording}
+            title={isRecording ? "Stop recording & download set" : "Record master mix"}
+            aria-label={isRecording ? "Stop Recording" : "Start Recording"}
+          >
+            <span className="rec-dot" aria-hidden="true" />
+            <span>{isRecording ? `REC ${formatRecTime(recordingSeconds)}` : "REC"}</span>
+          </button>
 
           <button
             type="button"

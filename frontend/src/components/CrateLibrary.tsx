@@ -10,6 +10,7 @@ interface CrateLibraryProps {
   onTrackAdded: (track: TrackInfo) => void;
   onLoadToDeck: (deckId: DeckId, track: TrackInfo) => void;
   onTriggerStemSplit: (trackId: string) => void;
+  onSplitAllStems: () => void;
   onError: (msg: string) => void;
 }
 
@@ -34,6 +35,7 @@ export function CrateLibrary({
   onTrackAdded,
   onLoadToDeck,
   onTriggerStemSplit,
+  onSplitAllStems,
   onError,
 }: CrateLibraryProps) {
   const [folderPath, setFolderPath] = useState("");
@@ -53,6 +55,11 @@ export function CrateLibrary({
         t.file_path.toLowerCase().includes(q)
     );
   }, [tracks, searchQuery]);
+
+  const hasUnsplitTracks = useMemo(
+    () => tracks.some((t) => t.stems_status === "not_split" || t.stems_status === "error"),
+    [tracks]
+  );
 
   const handleScan = async () => {
     setIsScanning(true);
@@ -141,6 +148,16 @@ export function CrateLibrary({
           <FolderSearch size={14} />
           <span>{isScanning ? "Scanning..." : "Scan Folder"}</span>
         </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={onSplitAllStems}
+          disabled={!hasUnsplitTracks}
+          title="Queue stem splitting for all unsplit tracks"
+        >
+          <Sparkles size={14} />
+          <span>Split All</span>
+        </button>
       </div>
 
       <div
@@ -189,6 +206,7 @@ export function CrateLibrary({
           <thead>
             <tr>
               <th>Title</th>
+              <th>Key</th>
               <th>BPM</th>
               <th>Duration</th>
               <th>Stems</th>
@@ -198,7 +216,7 @@ export function CrateLibrary({
           <tbody>
             {filteredTracks.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ textAlign: "center", color: "var(--text-muted)", padding: 20 }}>
+                <td colSpan={6} style={{ textAlign: "center", color: "var(--text-muted)", padding: 20 }}>
                   No tracks in crate yet. Scan a local folder or upload audio files above.
                 </td>
               </tr>
@@ -210,6 +228,11 @@ export function CrateLibrary({
                   <tr key={track.id}>
                     <td style={{ fontWeight: 600, maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {track.title}
+                    </td>
+                    <td>
+                      <span className={track.key ? "key-badge" : "key-badge empty"}>
+                        {track.key || "—"}
+                      </span>
                     </td>
                     <td style={{ fontFamily: "var(--font-mono)" }}>
                       {track.bpm > 0 ? track.bpm.toFixed(1) : "--"}

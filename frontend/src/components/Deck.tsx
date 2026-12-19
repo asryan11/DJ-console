@@ -21,6 +21,9 @@ interface DeckProps {
   onCue: () => void;
   onSync: () => void;
   onSeek: (time: number) => void;
+  onBeatJump: (beats: number) => void;
+  onNudgeStart: (dir: -1 | 1) => void;
+  onNudgeEnd: () => void;
   onPlaybackRateChange: (rate: number) => void;
   onLoopSelect: (beats: number | null) => void;
   onHotCuesUpdated: (trackId: string, cues: HotCue[]) => void;
@@ -31,6 +34,7 @@ interface DeckProps {
 
 const HOT_CUE_COLORS = ["#22d3ee", "#a855f7", "#f59e0b", "#22c55e"] as const;
 const LOOP_BEATS = [1, 2, 4, 8] as const;
+const BEAT_JUMPS = [-4, -1, 1, 4] as const;
 
 const STEM_META: readonly { key: StemName; label: string }[] = [
   { key: "vocals", label: "Vocals" },
@@ -63,6 +67,9 @@ export function Deck({
   onCue,
   onSync,
   onSeek,
+  onBeatJump,
+  onNudgeStart,
+  onNudgeEnd,
   onPlaybackRateChange,
   onLoopSelect,
   onHotCuesUpdated,
@@ -202,6 +209,12 @@ export function Deck({
         </div>
 
         <div className="deck-stats">
+          {track?.key && (
+            <div className="stat-box" title="Musical Key (Camelot)">
+              <span className="stat-label">Key</span>
+              <span className="stat-value key-badge">{track.key}</span>
+            </div>
+          )}
           <div className="stat-box" title="Effective BPM (Base BPM × Tempo)">
             <span className="stat-label">BPM</span>
             <span className="stat-value">
@@ -290,6 +303,56 @@ export function Deck({
           >
             <RotateCcw size={12} />
           </button>
+          <div className="nudge-group" role="group" aria-label={`Deck ${deckId} Pitch Nudge`}>
+            <button
+              type="button"
+              className="btn btn-sm nudge-btn"
+              disabled={!track || isLoadingTrack}
+              onMouseDown={() => onNudgeStart(-1)}
+              onMouseUp={onNudgeEnd}
+              onMouseLeave={onNudgeEnd}
+              onTouchStart={() => onNudgeStart(-1)}
+              onTouchEnd={onNudgeEnd}
+              onTouchCancel={onNudgeEnd}
+              title="Pitch bend down (-4% while held)"
+              aria-label={`Deck ${deckId} Pitch Nudge Down`}
+            >
+              -
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm nudge-btn"
+              disabled={!track || isLoadingTrack}
+              onMouseDown={() => onNudgeStart(1)}
+              onMouseUp={onNudgeEnd}
+              onMouseLeave={onNudgeEnd}
+              onTouchStart={() => onNudgeStart(1)}
+              onTouchEnd={onNudgeEnd}
+              onTouchCancel={onNudgeEnd}
+              title="Pitch bend up (+4% while held)"
+              aria-label={`Deck ${deckId} Pitch Nudge Up`}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="beat-jump-row">
+        <span className="control-label">Beat Jump</span>
+        <div className="beat-jump-buttons">
+          {BEAT_JUMPS.map((beats) => (
+            <button
+              key={beats}
+              type="button"
+              className="btn btn-sm"
+              disabled={!track || isLoadingTrack}
+              onClick={() => onBeatJump(beats)}
+              title={`Jump ${beats > 0 ? `+${beats}` : beats} beat${Math.abs(beats) > 1 ? "s" : ""}`}
+            >
+              {beats > 0 ? `+${beats}` : beats}
+            </button>
+          ))}
         </div>
       </div>
 

@@ -103,16 +103,19 @@ export function WaveformCanvas({
       ctx.lineTo(width, midY);
       ctx.stroke();
 
-      // Beat grid ticks
+      // Beat grid ticks anchored to beat_offset
       if (track.bpm > 0) {
         const beatSec = 60 / track.bpm;
-        const firstBeatIdx = Math.max(0, Math.floor(startSec / beatSec));
-        const lastBeatIdx = Math.ceil(endSec / beatSec);
+        const beatOffset = track.beat_offset ?? 0;
+        const minTime = Math.max(0, startSec);
+        const maxTime = Math.min(track.duration, endSec);
+        const firstBeatIdx = Math.floor((minTime - beatOffset) / beatSec);
+        const lastBeatIdx = Math.ceil((maxTime - beatOffset) / beatSec);
         for (let idx = firstBeatIdx; idx <= lastBeatIdx; idx++) {
-          const beatTime = idx * beatSec;
+          const beatTime = beatOffset + idx * beatSec;
           if (beatTime < 0 || beatTime > track.duration) continue;
           const x = (beatTime - startSec) * pxPerSec;
-          const isBar = idx % 4 === 0;
+          const isBar = ((idx % 4) + 4) % 4 === 0;
           ctx.strokeStyle = isBar ? "rgba(255, 255, 255, 0.24)" : "rgba(255, 255, 255, 0.08)";
           ctx.lineWidth = isBar ? 1.5 * dpr : dpr;
           ctx.beginPath();

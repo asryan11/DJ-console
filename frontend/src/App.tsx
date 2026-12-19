@@ -9,7 +9,7 @@ import {
 } from "./api/client";
 import { audioEngine } from "./audio/AudioEngine";
 import type { DeckAudio } from "./audio/DeckAudio";
-import { syncPlaybackRate } from "./audio/math";
+import { phaseAlignedSeekTime, syncPlaybackRate } from "./audio/math";
 import { SamplerEngine } from "./audio/SamplerEngine";
 import type { SamplerPad } from "./audio/SamplerEngine";
 import { CrateLibrary } from "./components/CrateLibrary";
@@ -69,6 +69,8 @@ export function App() {
   const [deckB, setDeckB] = useState<DeckUiState>(INITIAL_DECK_STATE);
   const [masterVolume, setMasterVolume] = useState(0.9);
   const [crossfader, setCrossfader] = useState(0);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [errorToast, setErrorToast] = useState<string | null>(null);
 
   const samplerRef = useRef<SamplerEngine>(new SamplerEngine(audioEngine));
@@ -76,6 +78,7 @@ export function App() {
   const audioReadyRef = useRef(false);
   const initPromiseRef = useRef<Promise<void> | null>(null);
   const loadSeqRef = useRef<Record<DeckId, number>>({ A: 0, B: 0 });
+  const nudgeActiveRef = useRef<Record<DeckId, boolean>>({ A: false, B: false });
 
   const showError = useCallback((msg: string) => {
     setErrorToast(msg);
@@ -99,6 +102,8 @@ export function App() {
         audioEngine.setCrossfader(crossfader);
         samplerRef.current.initBuiltInSfx();
         setPads(samplerRef.current.getPads());
+        await samplerRef.current.loadSavedPads();
+        setPads(samplerRef.current.getPads());
         audioReadyRef.current = true;
       })().finally(() => {
         initPromiseRef.current = null;
@@ -121,6 +126,16 @@ export function App() {
       active = false;
     };
   }, [showError]);
+
+  // Track live recording timer
+  useEffect(() => {
+    if (!isRecording) return;
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setRecordingSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
 
   // Keep UI isPlaying in sync if a track ends naturally
   useEffect(() => {
@@ -303,6 +318,43 @@ export function App() {
     [ensureAudio]
   );
 
+  const handleBeatJump = useCallback(
+    async (deckId: DeckId, beats: number) => {
+      const state = deckId === "A" ? deckA : deckB;
+      if (!state.track || state.isLoadingTrack) return;
+      await ensureAudio();
+      const deckAudio = deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
+      const baseBpm = state.track.bpm > 0 ? state.track.bpm : 120;
+      const deltaSec = beats * (60 / baseBpm);
+      const target = Math.max(0, Math.min(state.track.duration, deckAudio.getCurrentTime() + deltaSec));
+      deckAudio.seek(target);
+    },
+    [deckA, deckB, ensureAudio]
+  );
+
+  const handleNudgeStart = useCallback(
+    (deckId: DeckId, dir: -1 | 1) => {
+      const state = deckId === "A" ? deckA : deckB;
+      if (!state.track || state.isLoadingTrack || !audioReadyRef.current) return;
+      const deckAudio = deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
+      nudgeActiveRef.current[deckId] = true;
+      deckAudio.setPlaybackRate(state.playbackRate * (dir > 0 ? 1.04 : 0.96));
+    },
+    [deckA, deckB]
+  );
+
+  const handleNudgeEnd = useCallback(
+    (deckId: DeckId) => {
+      if (!nudgeActiveRef.current[deckId]) return;
+      nudgeActiveRef.current[deckId] = false;
+      if (!audioReadyRef.current) return;
+      const state = deckId === "A" ? deckA : deckB;
+      const deckAudio = deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
+      deckAudio.setPlaybackRate(state.playbackRate);
+    },
+    [deckA, deckB]
+  );
+
   const handlePlaybackRateChange = useCallback(
     async (deckId: DeckId, rate: number) => {
       const setState = deckId === "A" ? setDeckA : setDeckB;
@@ -324,6 +376,19 @@ export function App() {
       const targetEffectiveBpm = otherState.track.bpm * otherState.playbackRate;
       const nextRate = syncPlaybackRate(thisState.track.bpm, targetEffectiveBpm);
       await handlePlaybackRateChange(deckId, nextRate);
+
+      const thisAudio = deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
+      const otherAudio = deckId === "A" ? audioEngine.deckB : audioEngine.deckA;
+      const alignedTime = phaseAlignedSeekTime(
+        thisAudio.getCurrentTime(),
+        thisState.track.bpm,
+        thisState.track.beat_offset ?? 0,
+        otherAudio.getCurrentTime(),
+        otherState.track.bpm,
+        otherState.track.beat_offset ?? 0,
+        thisState.track.duration
+      );
+      thisAudio.seek(alignedTime);
     },
     [deckA, deckB, handlePlaybackRateChange]
   );
@@ -423,6 +488,46 @@ export function App() {
     },
     [deckA, deckB, ensureAudio, showError]
   );
+
+  const handleSplitAllStems = useCallback(async () => {
+    const targets = tracks.filter(
+      (t) => t.stems_status === "not_split" || t.stems_status === "error"
+    );
+    await Promise.all(targets.map((t) => handleTriggerStemSplit(t.id)));
+  }, [tracks, handleTriggerStemSplit]);
+
+  const handleToggleRecording = useCallback(async () => {
+    if (!isRecording) {
+      await ensureAudio();
+      const started = audioEngine.startRecording();
+      if (!started) {
+        showError("Master recording is not supported in this browser.");
+        return;
+      }
+      setRecordingSeconds(0);
+      setIsRecording(true);
+      return;
+    }
+
+    setIsRecording(false);
+    const blob = await audioEngine.stopRecording();
+    setRecordingSeconds(0);
+    if (!blob || blob.size === 0) return;
+
+    const now = new Date();
+    const pad = (n: number) => n.toString().padStart(2, "0");
+    const filename = `pulsedeck-set-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
+      now.getDate()
+    )}-${pad(now.getHours())}${pad(now.getMinutes())}.webm`;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, [isRecording, ensureAudio, showError]);
 
   const handleMasterVolumeChange = useCallback(
     (value: number) => {
@@ -552,6 +657,9 @@ export function App() {
         masterVolume={masterVolume}
         onMasterVolumeChange={handleMasterVolumeChange}
         onEnsureAudio={ensureAudio}
+        isRecording={isRecording}
+        recordingSeconds={recordingSeconds}
+        onToggleRecording={() => void handleToggleRecording()}
       />
 
       <main className="console-grid">
@@ -571,6 +679,9 @@ export function App() {
           onCue={() => void handleCue("A")}
           onSync={() => void handleSync("A")}
           onSeek={(t) => void handleSeek("A", t)}
+          onBeatJump={(beats) => void handleBeatJump("A", beats)}
+          onNudgeStart={(dir) => handleNudgeStart("A", dir)}
+          onNudgeEnd={() => handleNudgeEnd("A")}
           onPlaybackRateChange={(r) => void handlePlaybackRateChange("A", r)}
           onLoopSelect={(beats) => void handleLoopSelect("A", beats)}
           onHotCuesUpdated={handleHotCuesUpdated}
@@ -601,6 +712,9 @@ export function App() {
           onCue={() => void handleCue("B")}
           onSync={() => void handleSync("B")}
           onSeek={(t) => void handleSeek("B", t)}
+          onBeatJump={(beats) => void handleBeatJump("B", beats)}
+          onNudgeStart={(dir) => handleNudgeStart("B", dir)}
+          onNudgeEnd={() => handleNudgeEnd("B")}
           onPlaybackRateChange={(r) => void handlePlaybackRateChange("B", r)}
           onLoopSelect={(beats) => void handleLoopSelect("B", beats)}
           onHotCuesUpdated={handleHotCuesUpdated}
@@ -645,6 +759,7 @@ export function App() {
           }
           onLoadToDeck={(deckId, track) => void handleLoadToDeck(deckId, track)}
           onTriggerStemSplit={(id) => void handleTriggerStemSplit(id)}
+          onSplitAllStems={() => void handleSplitAllStems()}
           onError={showError}
         />
       </div>

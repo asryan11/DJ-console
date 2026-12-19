@@ -927,3 +927,88 @@ kbd {
   font-size: 11px;
   font-weight: 700;
 }
+
+/* v2 UI Upgrades */
+.key-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  color: #e9d5ff;
+  white-space: nowrap;
+}
+
+.key-badge.empty {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+  padding: 0;
+}
+
+.nudge-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.nudge-btn {
+  min-width: 24px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.beat-jump-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.beat-jump-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-rec {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+  font-family: var(--font-mono);
+}
+
+.btn-rec .rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-red);
+}
+
+.btn-rec.recording {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: var(--accent-red);
+  color: #fecaca;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.35);
+}
+
+.btn-rec.recording .rec-dot {
+  animation: rec-pulse 1s ease-in-out infinite;
+}
+
+@keyframes rec-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
