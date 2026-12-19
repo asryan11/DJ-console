@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import mimetypes
 from pathlib import Path
 from typing import Any
@@ -60,7 +62,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     library = LibraryService(resolved_settings, store)
     stems = StemService(resolved_settings, store)
 
-    application = FastAPI(title="Local DJ Console API")
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            app.state.stems.shutdown(wait=False)
+
+    application = FastAPI(title="Local DJ Console API", lifespan=lifespan)
     application.state.settings = resolved_settings
     application.state.store = store
     application.state.library = library

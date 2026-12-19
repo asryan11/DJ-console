@@ -45,15 +45,16 @@ export function SamplerBank({
 
   const handlePadClick = async (pad: SamplerPad) => {
     await onEnsureAudio();
-    if (!pad.buffer) return;
-    if (pad.isPlaying && pad.loop) {
-      sampler.stopPad(pad.id);
+    const freshPad = sampler.getPads()[pad.id];
+    if (!freshPad?.buffer) return;
+    if (freshPad.isPlaying && freshPad.loop) {
+      sampler.stopPad(freshPad.id);
       onPadsChange(sampler.getPads());
       return;
     }
-    const ok = await sampler.triggerPad(pad.id, masterBpm);
+    const ok = await sampler.triggerPad(freshPad.id, masterBpm);
     if (ok) {
-      triggerFlash(pad.id);
+      triggerFlash(freshPad.id);
     }
     onPadsChange(sampler.getPads());
   };

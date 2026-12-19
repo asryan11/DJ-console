@@ -416,7 +416,7 @@ export class DeckAudio {
       return;
     }
 
-    const now = this.context.currentTime;
+    const startAt = this.context.currentTime + 0.005;
     for (const source of created) {
       source.playbackRate.value = this.playbackRate;
       if (loopActive) {
@@ -424,7 +424,7 @@ export class DeckAudio {
         source.loopStart = this.loopStart!;
         source.loopEnd = this.loopEnd!;
       }
-      source.start(0, clampedOffset);
+      source.start(startAt, clampedOffset);
     }
 
     const primary = created[0];
@@ -438,7 +438,7 @@ export class DeckAudio {
 
     this.activeSources = created;
     this.anchorPosition = clampedOffset;
-    this.anchorCtxTime = now;
+    this.anchorCtxTime = startAt;
     this.playing = true;
   }
 }

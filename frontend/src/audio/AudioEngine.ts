@@ -189,11 +189,12 @@ export class AudioEngine {
       this.headphoneOutGain.connect(dualDest);
       audioEl.srcObject = dualDest.stream;
 
+      this.dualDest = dualDest;
+      this.dualAudioEl = audioEl;
+
       await audioEl.setSinkId(cueDeviceId);
       await audioEl.play();
 
-      this.dualDest = dualDest;
-      this.dualAudioEl = audioEl;
       return { ok: true };
     } catch (err) {
       this.teardownHeadphoneRouting();

@@ -74,6 +74,8 @@ export function App() {
   const samplerRef = useRef<SamplerEngine>(new SamplerEngine(audioEngine));
   const [pads, setPads] = useState<SamplerPad[]>(() => samplerRef.current.getPads());
   const audioReadyRef = useRef(false);
+  const initPromiseRef = useRef<Promise<void> | null>(null);
+  const loadSeqRef = useRef<Record<DeckId, number>>({ A: 0, B: 0 });
 
   const showError = useCallback((msg: string) => {
     setErrorToast(msg);
@@ -86,16 +88,23 @@ export function App() {
   }, [errorToast]);
 
   const ensureAudio = useCallback(async () => {
-    if (!audioReadyRef.current) {
-      await audioEngine.init();
-      audioEngine.setMasterVolume(masterVolume);
-      audioEngine.setCrossfader(crossfader);
-      samplerRef.current.initBuiltInSfx();
-      setPads(samplerRef.current.getPads());
-      audioReadyRef.current = true;
-    } else {
+    if (audioReadyRef.current) {
       await audioEngine.resume();
+      return;
     }
+    if (!initPromiseRef.current) {
+      initPromiseRef.current = (async () => {
+        await audioEngine.init();
+        audioEngine.setMasterVolume(masterVolume);
+        audioEngine.setCrossfader(crossfader);
+        samplerRef.current.initBuiltInSfx();
+        setPads(samplerRef.current.getPads());
+        audioReadyRef.current = true;
+      })().finally(() => {
+        initPromiseRef.current = null;
+      });
+    }
+    await initPromiseRef.current;
   }, [masterVolume, crossfader]);
 
   // Initial track fetch
@@ -126,32 +135,43 @@ export function App() {
   }, []);
 
   // Poll stem splitting status every 1.5s for queued/splitting tracks
-  useEffect(() => {
-    const pendingIds = tracks
-      .filter((t) => t.stems_status === "queued" || t.stems_status === "splitting")
-      .map((t) => t.id);
+  const pendingIdsKey = tracks
+    .filter((t) => t.stems_status === "queued" || t.stems_status === "splitting")
+    .map((t) => t.id)
+    .join(",");
 
-    if (pendingIds.length === 0) return;
+  useEffect(() => {
+    if (!pendingIdsKey) return;
+    const pendingIds = pendingIdsKey.split(",");
 
     const timer = window.setInterval(() => {
       void Promise.all(
         pendingIds.map(async (id) => {
           try {
             const status = await getStemStatus(id);
-            setTracks((prev) =>
-              prev.map((t) =>
-                t.id === id ? { ...t, stems_status: status.status } : t
-              )
-            );
+            setTracks((prev) => {
+              let changed = false;
+              const next = prev.map((t) => {
+                if (t.id !== id || t.stems_status === status.status) return t;
+                changed = true;
+                return { ...t, stems_status: status.status };
+              });
+              return changed ? next : prev;
+            });
 
             const updateDeckForStemStatus = (prev: DeckUiState): DeckUiState => {
               if (prev.track?.id !== id) return prev;
-              const nextTrack = { ...prev.track, stems_status: status.status };
               const reloadAvailable =
                 status.status === "ready" && !prev.stemsLoaded ? true : prev.stemsReloadAvailable;
+              if (
+                prev.track.stems_status === status.status &&
+                prev.stemsReloadAvailable === reloadAvailable
+              ) {
+                return prev;
+              }
               return {
                 ...prev,
-                track: nextTrack,
+                track: { ...prev.track, stems_status: status.status },
                 stemsReloadAvailable: reloadAvailable,
               };
             };
@@ -170,7 +190,7 @@ export function App() {
     }, 1500);
 
     return () => window.clearInterval(timer);
-  }, [tracks, showError]);
+  }, [pendingIdsKey, showError]);
 
   const getDeckStateAndSetter = (deckId: DeckId) =>
     deckId === "A"
@@ -184,30 +204,30 @@ export function App() {
 
   const handleLoadToDeck = useCallback(
     async (deckId: DeckId, track: TrackInfo) => {
+      const seq = ++loadSeqRef.current[deckId];
       const setState = deckId === "A" ? setDeckA : setDeckB;
       setState((prev) => ({
         ...prev,
-        track,
-        isPlaying: false,
-        loopStart: null,
-        loopEnd: null,
-        activeLoopBeats: null,
-        stemsLoaded: false,
-        stemsReloadAvailable: false,
         isLoadingTrack: true,
       }));
 
       try {
         await ensureAudio();
+        if (seq !== loadSeqRef.current[deckId]) return;
+
         const ctx = audioEngine.getContext();
         const deckAudio = deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
 
         const res = await fetch(trackAudioUrl(track.id));
+        if (seq !== loadSeqRef.current[deckId]) return;
         if (!res.ok) {
           throw new Error(`Failed to fetch audio (${res.status})`);
         }
         const arr = await res.arrayBuffer();
+        if (seq !== loadSeqRef.current[deckId]) return;
         const decoded = await ctx.decodeAudioData(arr);
+        if (seq !== loadSeqRef.current[deckId]) return;
+
         deckAudio.loadMix(decoded);
         deckAudio.setPlaybackRate(1);
 
@@ -215,21 +235,29 @@ export function App() {
         if (track.stems_status === "ready") {
           try {
             const stems = await fetchAndDecodeStems(track.id, ctx);
+            if (seq !== loadSeqRef.current[deckId]) return;
             deckAudio.loadStems(stems);
             stemsLoaded = true;
           } catch {
+            if (seq !== loadSeqRef.current[deckId]) return;
             // Keep mix loaded; user can reload stems if needed
           }
         }
 
         setState((prev) => ({
           ...prev,
+          track,
+          isPlaying: false,
           playbackRate: 1,
+          loopStart: null,
+          loopEnd: null,
+          activeLoopBeats: null,
           stemsLoaded,
           stemsReloadAvailable: track.stems_status === "ready" && !stemsLoaded,
           isLoadingTrack: false,
         }));
       } catch (err) {
+        if (seq !== loadSeqRef.current[deckId]) return;
         setState((prev) => ({ ...prev, isLoadingTrack: false }));
         showError(err instanceof Error ? err.message : "Failed to load track audio.");
       }
@@ -318,8 +346,8 @@ export function App() {
         return;
       }
 
-      const effectiveBpm = (state.track.bpm > 0 ? state.track.bpm : 120) * state.playbackRate;
-      const beatSec = 60 / effectiveBpm;
+      const baseBpm = state.track.bpm > 0 ? state.track.bpm : 120;
+      const beatSec = 60 / baseBpm;
       const start = deckAudio.getCurrentTime();
       const end = Math.min(state.track.duration, start + beats * beatSec);
       if (end <= start) return;
@@ -373,11 +401,15 @@ export function App() {
     async (deckId: DeckId) => {
       const { state, setState } = getDeckStateAndSetter(deckId);
       if (!state.track) return;
+      const trackId = state.track.id;
+      const seq = ++loadSeqRef.current[deckId];
       try {
         await ensureAudio();
+        if (seq !== loadSeqRef.current[deckId]) return;
         const ctx = audioEngine.getContext();
         const deckAudio = deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
-        const stems = await fetchAndDecodeStems(state.track.id, ctx);
+        const stems = await fetchAndDecodeStems(trackId, ctx);
+        if (seq !== loadSeqRef.current[deckId]) return;
         deckAudio.loadStems(stems);
         setState((prev) => ({
           ...prev,
@@ -385,6 +417,7 @@ export function App() {
           stemsReloadAvailable: false,
         }));
       } catch (err) {
+        if (seq !== loadSeqRef.current[deckId]) return;
         showError(err instanceof Error ? err.message : "Failed to load stems.");
       }
     },
@@ -416,12 +449,12 @@ export function App() {
       }
       await ensureAudio();
       const deckAudio = deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
-      const effectiveBpm = (state.track.bpm > 0 ? state.track.bpm : 120) * state.playbackRate;
+      const baseBpm = state.track.bpm > 0 ? state.track.bpm : 120;
 
       const hasLoop =
         state.loopStart !== null && state.loopEnd !== null && state.loopEnd > state.loopStart;
       const startSec = hasLoop ? state.loopStart! : deckAudio.getCurrentTime();
-      const durationSec = hasLoop ? state.loopEnd! - state.loopStart! : (4 * 60) / effectiveBpm;
+      const durationSec = hasLoop ? state.loopEnd! - state.loopStart! : (4 * 60) / baseBpm;
 
       const captured = samplerRef.current.captureFromDeck(
         padIndex,
@@ -429,7 +462,7 @@ export function App() {
         startSec,
         durationSec,
         vocalsOnly,
-        effectiveBpm
+        baseBpm
       );
       if (!captured) {
         showError(`Could not capture audio slice from Deck ${deckId}.`);

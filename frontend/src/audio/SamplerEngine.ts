@@ -169,10 +169,17 @@ export class SamplerEngine {
   }
 
   public async loadFileToPad(padIndex: number, file: File): Promise<SamplerPad> {
-    const pad = this.getPadOrThrow(padIndex);
+    const initialPad = this.getPadOrThrow(padIndex);
     const arrayBuffer = await file.arrayBuffer();
+    if (this.pads[padIndex] !== initialPad) {
+      return { ...this.pads[padIndex] };
+    }
     const ctx = this.engine.getContext();
     const decoded = await ctx.decodeAudioData(arrayBuffer);
+    const pad = this.pads[padIndex];
+    if (!pad || pad !== initialPad) {
+      return pad ? { ...pad } : { ...initialPad };
+    }
 
     this.stopPad(padIndex);
     const stripped = file.name.replace(/\.[^/.]+$/, "").trim();
@@ -242,9 +249,10 @@ export class SamplerEngine {
   }
 
   public async triggerPad(padIndex: number, masterBpm?: number): Promise<boolean> {
-    const pad = this.getPadOrThrow(padIndex);
+    const initialPad = this.getPadOrThrow(padIndex);
     await this.engine.resume();
-    if (!pad.buffer) {
+    const pad = this.pads[padIndex];
+    if (!pad || pad !== initialPad || !pad.buffer) {
       return false;
     }
 

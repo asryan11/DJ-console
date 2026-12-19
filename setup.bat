@@ -94,6 +94,7 @@ echo.
 echo ============================================
 echo  Setup complete! Double-click start.bat to launch.
 echo ============================================
+pause
 exit /b 0
 
 :fail
