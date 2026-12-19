@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import subprocess
 
 import librosa
 import numpy as np
@@ -13,6 +14,7 @@ from dj_server.config import configure_ffmpeg, get_settings
 ANALYSIS_SAMPLE_RATE = 22050
 DEFAULT_BPM = 120.0
 MIN_AUDIO_SECONDS_FOR_BPM = 0.5
+MAX_ANALYSIS_WINDOW_SECONDS = 60.0
 SILENCE_THRESHOLD = 1e-6
 SOUNDFILE_EXTENSIONS = frozenset({".wav", ".flac", ".ogg"})
 
@@ -101,7 +103,34 @@ def _load_audio_mono(file_path: Path, target_sr: int = ANALYSIS_SAMPLE_RATE) -> 
             # Fall back to librosa/ffmpeg if soundfile cannot decode the container/codec.
             pass
 
-    ensure_ffmpeg_on_path()
+    ffmpeg_exe = ensure_ffmpeg_on_path()
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_exe,
+                "-v",
+                "error",
+                "-i",
+                str(file_path),
+                "-f",
+                "f32le",
+                "-acodec",
+                "pcm_f32le",
+                "-ac",
+                "1",
+                "-ar",
+                str(target_sr),
+                "pipe:1",
+            ],
+            capture_output=True,
+            check=True,
+        )
+        samples = np.frombuffer(proc.stdout, dtype=np.float32).copy()
+        if samples.size > 0:
+            return samples, target_sr
+    except Exception:
+        pass
+
     try:
         samples, sr = librosa.load(str(file_path), sr=target_sr, mono=True)
     except Exception as exc:
@@ -111,6 +140,16 @@ def _load_audio_mono(file_path: Path, target_sr: int = ANALYSIS_SAMPLE_RATE) -> 
     if samples.size == 0 or sr <= 0:
         raise ValueError(f"Audio file contains no samples: {file_path}")
     return samples, int(sr)
+
+
+def _analysis_window(samples: np.ndarray, sr: int) -> tuple[np.ndarray, float]:
+    """Return a representative <=60s window and its start offset in seconds for fast BPM/key estimation."""
+    max_samples = int(MAX_ANALYSIS_WINDOW_SECONDS * sr)
+    if samples.size <= max_samples or max_samples <= 0:
+        return samples, 0.0
+    # Skip intro if long enough so beat/key estimation targets the main body of the song.
+    start_idx = min(int(15.0 * sr), max(0, (samples.size - max_samples) // 2))
+    return samples[start_idx : start_idx + max_samples], start_idx / float(sr)
 
 
 def _estimate_bpm_and_offset(
@@ -197,9 +236,19 @@ def analyze_audio_details(file_path: Path, num_peaks: int = 1200) -> AudioAnalys
     path = Path(file_path)
     samples, sr = _load_audio_mono(path, target_sr=ANALYSIS_SAMPLE_RATE)
     duration_seconds = float(samples.size) / float(sr)
-    bpm, beat_offset = _estimate_bpm_and_offset(samples, sr, duration_seconds)
-    key = _estimate_key(samples, sr, duration_seconds)
     peaks = _compute_normalized_peaks(samples, num_peaks)
+
+    window_samples, window_start_sec = _analysis_window(samples, sr)
+    window_duration = float(window_samples.size) / float(sr)
+    bpm, rel_offset = _estimate_bpm_and_offset(window_samples, sr, window_duration)
+    if window_duration >= MIN_AUDIO_SECONDS_FOR_BPM:
+        beat_offset = round(window_start_sec + rel_offset, 4)
+        if bpm > 0.0 and beat_offset > 0.0:
+            beat_offset = round(beat_offset % (60.0 / bpm), 4)
+    else:
+        beat_offset = 0.0
+    key = _estimate_key(window_samples, sr, window_duration)
+
     return AudioAnalysisResult(
         duration=duration_seconds,
         bpm=bpm,

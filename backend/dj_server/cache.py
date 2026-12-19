@@ -89,6 +89,15 @@ class MetadataStore:
             records[meta.id] = meta.to_dict()
             self._write_all(records)
 
+    def upsert_many(self, metas: list[TrackMetadata]) -> None:
+        if not metas:
+            return
+        with self._lock:
+            records = self._read_all()
+            for meta in metas:
+                records[meta.id] = meta.to_dict()
+            self._write_all(records)
+
     def list_all(self) -> list[TrackMetadata]:
         with self._lock:
             records = self._read_all()

@@ -119,7 +119,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not audio_path.is_file():
             raise HTTPException(status_code=404, detail="Audio file not found")
 
-        return FileResponse(path=audio_path, media_type=_guess_audio_mime_type(audio_path))
+        return FileResponse(
+            path=audio_path,
+            media_type=_guess_audio_mime_type(audio_path),
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
 
     @application.patch("/api/tracks/{track_id}/cues")
     async def update_track_cues(track_id: str, payload: CuesUpdateRequest) -> dict[str, Any]:
@@ -153,7 +157,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         stem_path = stems.get_stem_path(track_id, stem_name)
         if stem_path is None:
             raise HTTPException(status_code=404, detail="Stem file not found")
-        return FileResponse(path=stem_path, media_type="audio/wav")
+        return FileResponse(
+            path=stem_path,
+            media_type="audio/wav",
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
 
     @application.get("/api/sampler/pads")
     async def list_sampler_pads() -> list[dict[str, Any]]:

@@ -165,6 +165,8 @@ class StemService:
                 [
                     "-n",
                     "htdemucs",
+                    "--overlap",
+                    "0.1",
                     "--jobs",
                     str(effective_threads),
                     "-o",

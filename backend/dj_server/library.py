@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 from dj_server.analysis import analyze_audio_details
@@ -83,10 +84,11 @@ class LibraryService:
             folder_candidates.sort(key=lambda p: str(p).lower())
             discovered_paths.extend(folder_candidates)
 
-        tracks: list[TrackMetadata] = []
+        results_by_index: list[TrackMetadata | None] = [None] * len(discovered_paths)
+        pending_items: list[tuple[int, str, Path]] = []
         seen_ids: set[str] = set()
 
-        for file_path in discovered_paths:
+        for idx, file_path in enumerate(discovered_paths):
             try:
                 track_id = compute_track_id(file_path)
             except OSError as exc:
@@ -99,16 +101,19 @@ class LibraryService:
 
             existing = self.store.get(track_id)
             if existing is not None:
-                tracks.append(existing)
+                results_by_index[idx] = existing
                 continue
 
+            pending_items.append((idx, track_id, file_path))
+
+        def _analyze_entry(item: tuple[int, str, Path]) -> tuple[int, TrackMetadata | None]:
+            idx, track_id, file_path = item
             try:
-                analysis = analyze_audio_details(file_path)
+                analysis = analyze_audio_details(file_path, num_peaks=480)
             except Exception as exc:
                 logger.warning("Skipping corrupt or undecodable audio file %s: %s", file_path, exc)
-                continue
-
-            meta = TrackMetadata(
+                return idx, None
+            return idx, TrackMetadata(
                 id=track_id,
                 title=file_path.stem,
                 file_path=str(file_path),
@@ -118,10 +123,18 @@ class LibraryService:
                 key=analysis.key,
                 beat_offset=analysis.beat_offset,
             )
-            self.store.upsert(meta)
-            tracks.append(meta)
 
-        return tracks
+        new_tracks: list[TrackMetadata] = []
+        if pending_items:
+            workers = min(4, len(pending_items), os.cpu_count() or 2)
+            with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+                for idx, meta in pool.map(_analyze_entry, pending_items):
+                    if meta is not None:
+                        results_by_index[idx] = meta
+                        new_tracks.append(meta)
+            self.store.upsert_many(new_tracks)
+
+        return [meta for meta in results_by_index if meta is not None]
 
     def ingest_upload(self, filename: str, data: bytes) -> TrackMetadata:
         """Validate, store, analyze, and cache an uploaded audio file."""
@@ -136,7 +149,7 @@ class LibraryService:
         try:
             tmp_path.write_bytes(data)
             try:
-                analysis = analyze_audio_details(tmp_path)
+                analysis = analyze_audio_details(tmp_path, num_peaks=480)
             except Exception as exc:
                 raise ValueError(f"Invalid or corrupt audio file: {clean_name}") from exc
 
