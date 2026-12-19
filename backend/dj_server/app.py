@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import math
 import mimetypes
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from pydantic import BaseModel
 from dj_server.cache import MetadataStore
 from dj_server.config import Settings, get_settings
 from dj_server.library import LibraryService
+from dj_server.requests_store import GuestRequestStore
 from dj_server.sampler_store import SamplerStore
 from dj_server.stems import STEM_NAMES, StemService
 
@@ -45,6 +47,16 @@ class CuesUpdateRequest(BaseModel):
     hot_cues: list[dict[str, Any]]
 
 
+class SweetSpotUpdateRequest(BaseModel):
+    sweet_spot_in: float | None = None
+    sweet_spot_out: float | None = None
+
+
+class GuestRequestCreate(BaseModel):
+    track_id: str
+    guest_name: str = "Guest"
+
+
 def _guess_audio_mime_type(file_path: Path) -> str:
     suffix = file_path.suffix.lower()
     if suffix in AUDIO_MIME_TYPES:
@@ -63,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     library = LibraryService(resolved_settings, store)
     stems = StemService(resolved_settings, store)
     sampler = SamplerStore(resolved_settings.cache_dir)
+    requests = GuestRequestStore()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -77,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.library = library
     application.state.stems = stems
     application.state.sampler = sampler
+    application.state.requests = requests
 
     application.add_middleware(
         CORSMiddleware,
@@ -128,6 +142,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.patch("/api/tracks/{track_id}/cues")
     async def update_track_cues(track_id: str, payload: CuesUpdateRequest) -> dict[str, Any]:
         updated = store.update_hot_cues(track_id, payload.hot_cues)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Track not found")
+        return updated.to_dict()
+
+    @application.patch("/api/tracks/{track_id}/sweet-spot")
+    async def update_track_sweet_spot(
+        track_id: str, payload: SweetSpotUpdateRequest
+    ) -> dict[str, Any]:
+        for value in (payload.sweet_spot_in, payload.sweet_spot_out):
+            if value is not None and (not math.isfinite(value) or value < 0):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Sweet spot timestamps must be non-negative",
+                )
+        updated = store.update_sweet_spot(
+            track_id, payload.sweet_spot_in, payload.sweet_spot_out
+        )
         if updated is None:
             raise HTTPException(status_code=404, detail="Track not found")
         return updated.to_dict()
@@ -204,6 +235,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"deleted": True}
+
+    @application.get("/api/requests")
+    async def list_guest_requests() -> list[dict[str, Any]]:
+        return requests.list_requests()
+
+    @application.post("/api/requests")
+    async def create_guest_request(payload: GuestRequestCreate) -> dict[str, Any]:
+        track = store.get(payload.track_id)
+        if track is None:
+            raise HTTPException(status_code=404, detail="Track not found")
+        return requests.add_request(track.id, track.title, payload.guest_name)
+
+    @application.post("/api/requests/{req_id}/upvote")
+    async def upvote_guest_request(req_id: str) -> dict[str, Any]:
+        updated = requests.upvote(req_id)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Request not found")
+        return updated
+
+    @application.delete("/api/requests/{req_id}")
+    async def dismiss_guest_request(req_id: str) -> dict[str, bool]:
+        if not requests.dismiss(req_id):
+            raise HTTPException(status_code=404, detail="Request not found")
+        return {"dismissed": True}
 
     if FRONTEND_DIST_DIR.is_dir():
         application.mount("/", StaticFiles(directory=str(FRONTEND_DIST_DIR), html=True), name="frontend")

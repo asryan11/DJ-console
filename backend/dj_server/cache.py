@@ -31,9 +31,13 @@ class TrackMetadata:
     stems_status: str = "not_split"
     key: str = ""
     beat_offset: float = 0.0
+    sweet_spot_in: float | None = None
+    sweet_spot_out: float | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TrackMetadata:
+        sweet_spot_in = data.get("sweet_spot_in")
+        sweet_spot_out = data.get("sweet_spot_out")
         return cls(
             id=str(data["id"]),
             title=str(data["title"]),
@@ -45,6 +49,8 @@ class TrackMetadata:
             stems_status=str(data.get("stems_status", "not_split")),
             key=str(data.get("key", "")),
             beat_offset=float(data.get("beat_offset", 0.0)),
+            sweet_spot_in=float(sweet_spot_in) if sweet_spot_in is not None else None,
+            sweet_spot_out=float(sweet_spot_out) if sweet_spot_out is not None else None,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -111,6 +117,24 @@ class MetadataStore:
                 return None
             meta = TrackMetadata.from_dict(entry)
             meta.hot_cues = [dict(cue) for cue in cues]
+            records[track_id] = meta.to_dict()
+            self._write_all(records)
+            return meta
+
+    def update_sweet_spot(
+        self,
+        track_id: str,
+        sweet_spot_in: float | None,
+        sweet_spot_out: float | None,
+    ) -> TrackMetadata | None:
+        with self._lock:
+            records = self._read_all()
+            entry = records.get(track_id)
+            if entry is None:
+                return None
+            meta = TrackMetadata.from_dict(entry)
+            meta.sweet_spot_in = float(sweet_spot_in) if sweet_spot_in is not None else None
+            meta.sweet_spot_out = float(sweet_spot_out) if sweet_spot_out is not None else None
             records[track_id] = meta.to_dict()
             self._write_all(records)
             return meta

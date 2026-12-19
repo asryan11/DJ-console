@@ -166,6 +166,64 @@ def test_audio_streaming_and_cues_endpoints(tmp_path: Path, sample_wav: Path) ->
     assert missing_cues.status_code == 404
 
 
+def test_sweet_spot_endpoint_persists_and_validates(tmp_path: Path, sample_wav: Path) -> None:
+    settings = _make_settings(tmp_path)
+    client = TestClient(create_app(settings))
+    wav_bytes = sample_wav.read_bytes()
+
+    uploaded = client.post(
+        "/api/tracks/upload",
+        files={"file": ("sweet_spot_test.wav", wav_bytes, "audio/wav")},
+    ).json()
+    track_id = uploaded["id"]
+    assert uploaded["sweet_spot_in"] is None
+    assert uploaded["sweet_spot_out"] is None
+
+    # Set both sweet spots
+    patch_res = client.patch(
+        f"/api/tracks/{track_id}/sweet-spot",
+        json={"sweet_spot_in": 0.25, "sweet_spot_out": 1.5},
+    )
+    assert patch_res.status_code == 200
+    body = patch_res.json()
+    assert body["sweet_spot_in"] == 0.25
+    assert body["sweet_spot_out"] == 1.5
+
+    # Persisted on GET /api/tracks
+    listed = client.get("/api/tracks").json()
+    assert listed[0]["sweet_spot_in"] == 0.25
+    assert listed[0]["sweet_spot_out"] == 1.5
+
+    # Clear one sweet spot
+    clear_res = client.patch(
+        f"/api/tracks/{track_id}/sweet-spot",
+        json={"sweet_spot_in": None, "sweet_spot_out": 1.5},
+    )
+    assert clear_res.status_code == 200
+    assert clear_res.json()["sweet_spot_in"] is None
+    assert clear_res.json()["sweet_spot_out"] == 1.5
+
+    # Negative values -> 400
+    neg_in = client.patch(
+        f"/api/tracks/{track_id}/sweet-spot",
+        json={"sweet_spot_in": -0.1, "sweet_spot_out": 1.0},
+    )
+    assert neg_in.status_code == 400
+
+    neg_out = client.patch(
+        f"/api/tracks/{track_id}/sweet-spot",
+        json={"sweet_spot_in": 0.5, "sweet_spot_out": -2.0},
+    )
+    assert neg_out.status_code == 400
+
+    # Missing track -> 404
+    missing = client.patch(
+        "/api/tracks/nonexistent1234/sweet-spot",
+        json={"sweet_spot_in": 0.5, "sweet_spot_out": 1.0},
+    )
+    assert missing.status_code == 404
+
+
 def test_cors_and_static_dist_mounting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_dist = tmp_path / "frontend" / "dist"
     fake_dist.mkdir(parents=True)

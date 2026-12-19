@@ -56,6 +56,8 @@ def test_metadata_store_list_all_missing_and_persistence(tmp_path: Path):
     assert items[0].stems_status == "not_split"
     assert items[0].key == ""
     assert items[0].beat_offset == 0.0
+    assert items[0].sweet_spot_in is None
+    assert items[0].sweet_spot_out is None
 
 
 def test_metadata_from_dict_legacy_and_with_key_beat_offset(tmp_path: Path):
@@ -72,19 +74,58 @@ def test_metadata_from_dict_legacy_and_with_key_beat_offset(tmp_path: Path):
     meta_legacy = TrackMetadata.from_dict(legacy)
     assert meta_legacy.key == ""
     assert meta_legacy.beat_offset == 0.0
+    assert meta_legacy.sweet_spot_in is None
+    assert meta_legacy.sweet_spot_out is None
 
     modern = {
         **legacy,
         "id": "modern1",
         "key": "8A (Am)",
         "beat_offset": 0.125,
+        "sweet_spot_in": 12.5,
+        "sweet_spot_out": 165.0,
     }
     meta_modern = TrackMetadata.from_dict(modern)
     assert meta_modern.key == "8A (Am)"
     assert meta_modern.beat_offset == 0.125
+    assert meta_modern.sweet_spot_in == 12.5
+    assert meta_modern.sweet_spot_out == 165.0
     serialized = meta_modern.to_dict()
     assert serialized["key"] == "8A (Am)"
     assert serialized["beat_offset"] == 0.125
+    assert serialized["sweet_spot_in"] == 12.5
+    assert serialized["sweet_spot_out"] == 165.0
+
+
+def test_metadata_store_update_sweet_spot(tmp_path: Path):
+    cache_dir = tmp_path / "cache"
+    store = MetadataStore(cache_dir)
+    assert store.update_sweet_spot("missing", 10.0, 90.0) is None
+
+    meta = TrackMetadata(
+        id="ss1",
+        title="Sweet Spot Track",
+        file_path=str(tmp_path / "ss.wav"),
+        duration=180.0,
+        bpm=128.0,
+        peaks=[0.1, 0.9],
+    )
+    store.upsert(meta)
+
+    updated = store.update_sweet_spot("ss1", 16.0, 140.5)
+    assert updated is not None
+    assert updated.sweet_spot_in == 16.0
+    assert updated.sweet_spot_out == 140.5
+
+    reloaded = MetadataStore(cache_dir).get("ss1")
+    assert reloaded is not None
+    assert reloaded.sweet_spot_in == 16.0
+    assert reloaded.sweet_spot_out == 140.5
+
+    cleared = store.update_sweet_spot("ss1", None, 140.5)
+    assert cleared is not None
+    assert cleared.sweet_spot_in is None
+    assert cleared.sweet_spot_out == 140.5
 
 
 def test_config_settings_and_ffmpeg(tmp_path: Path, monkeypatch):
