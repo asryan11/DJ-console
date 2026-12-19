@@ -34,6 +34,11 @@ export class AudioEngine {
 
   private timeDomainData: Uint8Array<ArrayBuffer> | null = null;
 
+  private sweepSource: AudioBufferSourceNode | null = null;
+  private sweepFilter: BiquadFilterNode | null = null;
+  private sweepGain: GainNode | null = null;
+  private sweepNoiseBuffer: AudioBuffer | null = null;
+
   public samplerInput!: GainNode;
   public deckA!: DeckAudio;
   public deckB!: DeckAudio;
@@ -99,6 +104,27 @@ export class AudioEngine {
     this.deckA = new DeckAudio("A", ctx, this.masterInput, this.cueBus);
     this.deckB = new DeckAudio("B", ctx, this.masterInput, this.cueBus);
 
+    this.sweepFilter = ctx.createBiquadFilter();
+    this.sweepFilter.type = "bandpass";
+    this.sweepFilter.frequency.value = 200;
+    this.sweepFilter.Q.value = 2.5;
+
+    this.sweepGain = ctx.createGain();
+    this.sweepGain.gain.value = 0;
+
+    this.sweepFilter.connect(this.sweepGain);
+    this.sweepGain.connect(this.masterInput);
+
+    const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * 2));
+    const noiseBuf = ctx.createBuffer(2, noiseLen, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = noiseBuf.getChannelData(ch);
+      for (let i = 0; i < noiseLen; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+    }
+    this.sweepNoiseBuffer = noiseBuf;
+
     this.setCrossfader(0);
     this.initialized = true;
   }
@@ -130,6 +156,33 @@ export class AudioEngine {
     const now = this.context.currentTime;
     this.deckA.crossfaderGain.gain.setTargetAtTime(gainA, now, 0.01);
     this.deckB.crossfaderGain.gain.setTargetAtTime(gainB, now, 0.01);
+  }
+
+  public setSweepFx(knob: number): void {
+    if (!this.context || !this.sweepFilter || !this.sweepGain) {
+      return;
+    }
+    const clamped = clamp(knob, -1, 1);
+    const abs = Math.abs(clamped);
+    const now = this.context.currentTime;
+
+    if (abs < 0.04) {
+      this.sweepGain.gain.setTargetAtTime(0, now, 0.02);
+      return;
+    }
+
+    if (!this.sweepSource && this.sweepNoiseBuffer) {
+      const source = this.context.createBufferSource();
+      source.buffer = this.sweepNoiseBuffer;
+      source.loop = true;
+      source.connect(this.sweepFilter);
+      source.start(now);
+      this.sweepSource = source;
+    }
+
+    const freq = 200 * Math.pow(6000 / 200, abs);
+    this.sweepFilter.frequency.setTargetAtTime(freq, now, 0.02);
+    this.sweepGain.gain.setTargetAtTime(abs * 0.25, now, 0.02);
   }
 
   public setCueMix(mix: number): void {

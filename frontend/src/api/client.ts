@@ -1,4 +1,11 @@
-import type { HotCue, SavedPadInfo, StemName, StemStatusResponse, TrackInfo } from "../types/dj";
+import type {
+  GuestRequest,
+  HotCue,
+  SavedPadInfo,
+  StemName,
+  StemStatusResponse,
+  TrackInfo,
+} from "../types/dj";
 
 async function parseJsonResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -118,4 +125,55 @@ export async function deleteSamplerPad(padIndex: number): Promise<void> {
 
 export function samplerPadAudioUrl(padIndex: number): string {
   return `/api/sampler/pads/${padIndex}/audio`;
+}
+
+export async function saveSweetSpot(
+  trackId: string,
+  sweetSpotIn: number | null,
+  sweetSpotOut: number | null
+): Promise<TrackInfo> {
+  const response = await fetch(`/api/tracks/${encodeURIComponent(trackId)}/sweet-spot`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      sweet_spot_in: sweetSpotIn,
+      sweet_spot_out: sweetSpotOut,
+    }),
+  });
+  return parseJsonResponse<TrackInfo>(response);
+}
+
+export async function fetchGuestRequests(): Promise<GuestRequest[]> {
+  const response = await fetch("/api/requests");
+  return parseJsonResponse<GuestRequest[]>(response);
+}
+
+export async function submitGuestRequest(
+  trackId: string,
+  guestName?: string
+): Promise<GuestRequest> {
+  const payload =
+    guestName !== undefined
+      ? { track_id: trackId, guest_name: guestName }
+      : { track_id: trackId };
+  const response = await fetch("/api/requests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse<GuestRequest>(response);
+}
+
+export async function upvoteGuestRequest(reqId: string): Promise<GuestRequest> {
+  const response = await fetch(`/api/requests/${encodeURIComponent(reqId)}/upvote`, {
+    method: "POST",
+  });
+  return parseJsonResponse<GuestRequest>(response);
+}
+
+export async function dismissGuestRequest(reqId: string): Promise<void> {
+  const response = await fetch(`/api/requests/${encodeURIComponent(reqId)}`, {
+    method: "DELETE",
+  });
+  await parseJsonResponse<unknown>(response);
 }

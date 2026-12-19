@@ -52,6 +52,11 @@ export class DeckAudio {
   private cuePoint = 0;
   private loopStart: number | null = null;
   private loopEnd: number | null = null;
+  private rollActive = false;
+  private rollAnchorTime = 0;
+  private rollStartCtxTime = 0;
+  private savedLoopStart: number | null = null;
+  private savedLoopEnd: number | null = null;
 
   private readonly eqDb: Record<"low" | "mid" | "high", number> = {
     low: 0,
@@ -155,6 +160,9 @@ export class DeckAudio {
     this.cuePoint = 0;
     this.loopStart = null;
     this.loopEnd = null;
+    this.rollActive = false;
+    this.savedLoopStart = null;
+    this.savedLoopEnd = null;
   }
 
   public loadStems(stems: Record<StemName, AudioBuffer>): void {
@@ -296,6 +304,54 @@ export class DeckAudio {
       }
       this.startSourcesAt(pos);
     }
+  }
+
+  public startBeatRoll(durationSec: number): void {
+    if (!this.playing || durationSec <= 0) {
+      return;
+    }
+    const duration = this.getDuration();
+    if (duration <= 0) {
+      return;
+    }
+    const now = this.getCurrentTime();
+    if (!this.rollActive) {
+      this.savedLoopStart = this.loopStart;
+      this.savedLoopEnd = this.loopEnd;
+      this.rollAnchorTime = now;
+      this.rollStartCtxTime = this.context.currentTime;
+      this.rollActive = true;
+    }
+    const rollStart = this.rollAnchorTime;
+    const rollEnd = Math.min(duration, rollStart + durationSec);
+    if (rollEnd > rollStart) {
+      this.setLoop(rollStart, rollEnd);
+    }
+  }
+
+  public stopBeatRoll(): void {
+    if (!this.rollActive) {
+      return;
+    }
+    this.rollActive = false;
+    const duration = this.getDuration();
+    const slipTime = clamp(
+      this.rollAnchorTime + (this.context.currentTime - this.rollStartCtxTime) * this.playbackRate,
+      0,
+      duration
+    );
+
+    this.loopStart = this.savedLoopStart;
+    this.loopEnd = this.savedLoopEnd;
+    this.savedLoopStart = null;
+    this.savedLoopEnd = null;
+
+    let targetPos = slipTime;
+    if (this.isLoopActive() && targetPos >= this.loopEnd!) {
+      const len = this.loopEnd! - this.loopStart!;
+      targetPos = this.loopStart! + (((targetPos - this.loopStart!) % len) + len) % len;
+    }
+    this.seek(targetPos);
   }
 
   public getCurrentTime(): number {

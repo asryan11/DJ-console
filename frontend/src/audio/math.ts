@@ -1,3 +1,5 @@
+import type { DeckId, TransitionBeats } from "../types/dj";
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -140,4 +142,52 @@ export function audioBufferToWav(buffer: AudioBuffer): Blob {
   }
 
   return new Blob([view], { type: "audio/wav" });
+}
+
+/**
+ * Compute transition timing plan for an outgoing deck and incoming sweet spot.
+ */
+export function computeTransitionPlan(params: {
+  outgoingDuration: number;
+  outgoingBpm: number;
+  outgoingPlaybackRate: number;
+  sweetSpotOut?: number | null;
+  sweetSpotIn?: number | null;
+  transitionBeats: TransitionBeats;
+}): {
+  transitionSeconds: number;
+  triggerAtTime: number;
+  mixOutTime: number;
+  entryTime: number;
+} {
+  const safeDuration =
+    Number.isFinite(params.outgoingDuration) && params.outgoingDuration > 0
+      ? params.outgoingDuration
+      : 0;
+  const effectiveBpm =
+    Number.isFinite(params.outgoingBpm) && params.outgoingBpm > 0
+      ? params.outgoingBpm * params.outgoingPlaybackRate
+      : 120;
+  const transitionSeconds = (params.transitionBeats * 60) / effectiveBpm;
+  const mixOutTime =
+    params.sweetSpotOut != null && params.sweetSpotOut > 0
+      ? clamp(params.sweetSpotOut, 0, safeDuration)
+      : Math.max(0, safeDuration - 2);
+  const triggerAtTime = Math.max(0, mixOutTime - transitionSeconds);
+  const entryTime = Math.max(0, params.sweetSpotIn ?? 0);
+
+  return {
+    transitionSeconds,
+    triggerAtTime,
+    mixOutTime,
+    entryTime,
+  };
+}
+
+/**
+ * Compute crossfader position in [-1, 1] for a transition sweep from `fromDeck` at `progress` in [0, 1].
+ */
+export function crossfadeSweepValue(fromDeck: DeckId, progress: number): number {
+  const p = clamp(progress, 0, 1);
+  return fromDeck === "A" ? -1 + 2 * p : 1 - 2 * p;
 }

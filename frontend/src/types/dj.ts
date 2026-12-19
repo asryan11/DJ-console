@@ -17,9 +17,22 @@ export interface TrackInfo {
   bpm: number;
   key?: string;
   beat_offset?: number;
+  sweet_spot_in?: number | null;
+  sweet_spot_out?: number | null;
   peaks: number[];
   hot_cues: HotCue[];
   stems_status: StemStatus;
+}
+
+export type TransitionBeats = 4 | 8 | 16;
+
+export interface GuestRequest {
+  id: string;
+  track_id: string;
+  title: string;
+  guest_name: string;
+  votes: number;
+  created_at: number;
 }
 
 export interface SavedPadInfo {

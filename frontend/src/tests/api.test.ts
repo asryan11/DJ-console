@@ -1,19 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   deleteSamplerPad,
+  dismissGuestRequest,
+  fetchGuestRequests,
   fetchSavedPads,
   fetchTracks,
   getStemStatus,
   samplerPadAudioUrl,
   saveHotCues,
   saveSamplerPad,
+  saveSweetSpot,
   scanFolders,
   stemAudioUrl,
+  submitGuestRequest,
   trackAudioUrl,
   triggerStemSplit,
   uploadTrack,
+  upvoteGuestRequest,
 } from "../api/client";
-import type { HotCue, SavedPadInfo, StemStatusResponse, TrackInfo } from "../types/dj";
+import type {
+  GuestRequest,
+  HotCue,
+  SavedPadInfo,
+  StemStatusResponse,
+  TrackInfo,
+} from "../types/dj";
 
 const sampleTrack: TrackInfo = {
   id: "id_1",
@@ -235,5 +246,89 @@ describe("API client requests", () => {
 
     await deleteSamplerPad(4);
     expect(fetchMock).toHaveBeenCalledWith("/api/sampler/pads/4", { method: "DELETE" });
+  });
+
+  it("saveSweetSpot patches sweet spot timestamps for a track", async () => {
+    const updated: TrackInfo = {
+      ...sampleTrack,
+      sweet_spot_in: 12.5,
+      sweet_spot_out: 145.0,
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(updated), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await saveSweetSpot("a/b", 12.5, 145.0);
+    expect(res).toEqual(updated);
+    expect(fetchMock).toHaveBeenCalledWith("/api/tracks/a%2Fb/sweet-spot", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sweet_spot_in: 12.5, sweet_spot_out: 145.0 }),
+    });
+  });
+
+  it("fetchGuestRequests, submitGuestRequest, upvoteGuestRequest, and dismissGuestRequest call request endpoints", async () => {
+    const req: GuestRequest = {
+      id: "req_1",
+      track_id: "id_1",
+      title: "Test Track",
+      guest_name: "Alex",
+      votes: 1,
+      created_at: 1700000000,
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([req]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(req), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...req, votes: 2 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ dismissed: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const list = await fetchGuestRequests();
+    expect(list).toEqual([req]);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/requests");
+
+    const created = await submitGuestRequest("id_1", "Alex");
+    expect(created).toEqual(req);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/requests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ track_id: "id_1", guest_name: "Alex" }),
+    });
+
+    const upvoted = await upvoteGuestRequest("req/1");
+    expect(upvoted.votes).toBe(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/requests/req%2F1/upvote", {
+      method: "POST",
+    });
+
+    await dismissGuestRequest("req/1");
+    expect(fetchMock).toHaveBeenNthCalledWith(4, "/api/requests/req%2F1", {
+      method: "DELETE",
+    });
   });
 });

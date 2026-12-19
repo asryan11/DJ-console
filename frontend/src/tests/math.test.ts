@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   audioBufferToWav,
+  computeTransitionPlan,
   crossfaderGains,
+  crossfadeSweepValue,
   filterParams,
   phaseAlignedSeekTime,
   syncPlaybackRate,
@@ -146,5 +148,70 @@ describe("audioBufferToWav", () => {
     expect(view.getInt16(46, true)).toBe(0);
     expect(view.getInt16(56, true)).toBe(32767);
     expect(view.getInt16(58, true)).toBe(-32768);
+  });
+});
+
+describe("computeTransitionPlan", () => {
+  it("computes transition timing using sweetSpotOut, sweetSpotIn, and playback rate", () => {
+    const plan = computeTransitionPlan({
+      outgoingDuration: 200,
+      outgoingBpm: 100,
+      outgoingPlaybackRate: 1.2, // effective BPM = 120 (0.5s/beat)
+      sweetSpotOut: 160,
+      sweetSpotIn: 16,
+      transitionBeats: 8, // 4s
+    });
+    expect(plan.transitionSeconds).toBeCloseTo(4, 6);
+    expect(plan.mixOutTime).toBeCloseTo(160, 6);
+    expect(plan.triggerAtTime).toBeCloseTo(156, 6);
+    expect(plan.entryTime).toBeCloseTo(16, 6);
+  });
+
+  it("falls back to 120 BPM when outgoingBpm <= 0 and defaults mixOutTime to duration - 2", () => {
+    const plan = computeTransitionPlan({
+      outgoingDuration: 120,
+      outgoingBpm: 0,
+      outgoingPlaybackRate: 1.5,
+      sweetSpotOut: null,
+      sweetSpotIn: null,
+      transitionBeats: 4, // 4 beats at 120 BPM = 2s
+    });
+    expect(plan.transitionSeconds).toBeCloseTo(2, 6);
+    expect(plan.mixOutTime).toBeCloseTo(118, 6);
+    expect(plan.triggerAtTime).toBeCloseTo(116, 6);
+    expect(plan.entryTime).toBe(0);
+  });
+
+  it("clamps mixOutTime to [0, outgoingDuration], triggerAtTime >= 0, and entryTime >= 0", () => {
+    const plan = computeTransitionPlan({
+      outgoingDuration: 5,
+      outgoingBpm: 120,
+      outgoingPlaybackRate: 1,
+      sweetSpotOut: 20,
+      sweetSpotIn: -3,
+      transitionBeats: 16, // 8s > 5s
+    });
+    expect(plan.transitionSeconds).toBeCloseTo(8, 6);
+    expect(plan.mixOutTime).toBe(5);
+    expect(plan.triggerAtTime).toBe(0);
+    expect(plan.entryTime).toBe(0);
+  });
+});
+
+describe("crossfadeSweepValue", () => {
+  it("sweeps from -1 to +1 when transitioning from deck A", () => {
+    expect(crossfadeSweepValue("A", 0)).toBeCloseTo(-1, 6);
+    expect(crossfadeSweepValue("A", 0.5)).toBeCloseTo(0, 6);
+    expect(crossfadeSweepValue("A", 1)).toBeCloseTo(1, 6);
+    expect(crossfadeSweepValue("A", -0.5)).toBeCloseTo(-1, 6);
+    expect(crossfadeSweepValue("A", 1.5)).toBeCloseTo(1, 6);
+  });
+
+  it("sweeps from +1 to -1 when transitioning from deck B", () => {
+    expect(crossfadeSweepValue("B", 0)).toBeCloseTo(1, 6);
+    expect(crossfadeSweepValue("B", 0.5)).toBeCloseTo(0, 6);
+    expect(crossfadeSweepValue("B", 1)).toBeCloseTo(-1, 6);
+    expect(crossfadeSweepValue("B", -0.5)).toBeCloseTo(1, 6);
+    expect(crossfadeSweepValue("B", 1.5)).toBeCloseTo(-1, 6);
   });
 });
