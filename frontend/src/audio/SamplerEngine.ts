@@ -1,5 +1,11 @@
 import type { AudioEngine } from "./AudioEngine";
-import { syncPlaybackRate } from "./math";
+import { audioBufferToWav, syncPlaybackRate } from "./math";
+import {
+  deleteSamplerPad,
+  fetchSavedPads,
+  samplerPadAudioUrl,
+  saveSamplerPad,
+} from "../api/client";
 import type { DeckId } from "../types/dj";
 
 export interface SamplerPad {
@@ -190,6 +196,7 @@ export class SamplerEngine {
     pad.originalBpm = null;
     pad.buffer = decoded;
     pad.isPlaying = false;
+    this.persistPad(pad);
     return { ...pad };
   }
 
@@ -217,6 +224,7 @@ export class SamplerEngine {
     pad.originalBpm = Number.isFinite(deckBpm) && deckBpm > 0 ? deckBpm : null;
     pad.buffer = captured;
     pad.isPlaying = false;
+    this.persistPad(pad);
     return { ...pad };
   }
 
@@ -238,6 +246,7 @@ export class SamplerEngine {
     if (opts.label !== undefined) {
       pad.label = opts.label;
     }
+    this.persistPad(pad);
     return { ...pad };
   }
 
@@ -245,7 +254,68 @@ export class SamplerEngine {
     this.stopPad(padIndex);
     const fresh = createEmptyPad(padIndex);
     this.pads[padIndex] = fresh;
+    if (typeof fetch === "function") {
+      void deleteSamplerPad(padIndex).catch(() => {});
+    }
     return { ...fresh };
+  }
+
+  public async loadSavedPads(): Promise<SamplerPad[]> {
+    if (typeof fetch !== "function") {
+      return this.getPads();
+    }
+    try {
+      const savedList = await fetchSavedPads();
+      const ctx = this.engine.getContext();
+      for (const info of savedList) {
+        if (!Number.isInteger(info.pad_index) || info.pad_index < 0 || info.pad_index >= PAD_COUNT) {
+          continue;
+        }
+        try {
+          const response = await fetch(samplerPadAudioUrl(info.pad_index));
+          if (!response.ok) {
+            continue;
+          }
+          const arrayBuffer = await response.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(arrayBuffer);
+          this.stopPad(info.pad_index);
+          const pad = this.pads[info.pad_index];
+          pad.label = info.label;
+          pad.sourceType = info.source_type;
+          pad.loop = info.loop;
+          pad.bpmSync = info.bpm_sync;
+          pad.originalBpm = info.original_bpm;
+          pad.buffer = decoded;
+          pad.isPlaying = false;
+        } catch {
+          // Skip individual pad if audio fetch/decode fails
+        }
+      }
+    } catch {
+      // Backend offline or unavailable; keep existing pads
+    }
+    return this.getPads();
+  }
+
+  private persistPad(pad: SamplerPad): void {
+    if (typeof fetch !== "function") {
+      return;
+    }
+    if (!pad.buffer || pad.sourceType === "sfx" || pad.sourceType === "empty") {
+      return;
+    }
+    try {
+      const wavBlob = audioBufferToWav(pad.buffer);
+      void saveSamplerPad(pad.id, wavBlob, {
+        label: pad.label,
+        loop: pad.loop,
+        bpmSync: pad.bpmSync,
+        originalBpm: pad.originalBpm,
+        sourceType: pad.sourceType,
+      }).catch(() => {});
+    } catch {
+      // Non-blocking persistence: never interrupt live audio
+    }
   }
 
   public async triggerPad(padIndex: number, masterBpm?: number): Promise<boolean> {

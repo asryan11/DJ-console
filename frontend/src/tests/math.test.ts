@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { crossfaderGains, filterParams, syncPlaybackRate } from "../audio/math";
+import {
+  audioBufferToWav,
+  crossfaderGains,
+  filterParams,
+  phaseAlignedSeekTime,
+  syncPlaybackRate,
+} from "../audio/math";
 
 describe("crossfaderGains", () => {
   it("gives full A and zero B at -1", () => {
@@ -76,5 +82,69 @@ describe("filterParams", () => {
     expect(full.bypass).toBe(false);
     expect(full.type).toBe("highpass");
     expect(full.frequency).toBeCloseTo(8000, 1);
+  });
+});
+
+describe("phaseAlignedSeekTime", () => {
+  it("aligns target seek time to the source beat phase nearest targetCurrentTime", () => {
+    // Source: 120 BPM (0.5s/beat), offset 0, currentTime 1.25s => phase = 0.5 (halfway through beat)
+    // Target: 120 BPM (0.5s/beat), offset 0, currentTime 10.1s => nearest beat+0.5 is 10.25s
+    const seek = phaseAlignedSeekTime(10.1, 120, 0, 1.25, 120, 0, 180);
+    expect(seek).toBeCloseTo(10.25, 6);
+  });
+
+  it("accounts for different BPMs and beat offsets", () => {
+    // Source: 120 BPM (0.5s/beat), offset 0.1s, currentTime 0.725s => (0.725 - 0.1) = 0.625s => 0.125s into beat => phase = 0.25
+    // Target: 100 BPM (0.6s/beat), offset 0.2s, currentTime 6.3s
+    // Candidates: 0.2 + (k + 0.25) * 0.6 => for k=10: 0.2 + 6.15 = 6.35s (diff 0.05)
+    const seek = phaseAlignedSeekTime(6.3, 100, 0.2, 0.725, 120, 0.1, 180);
+    expect(seek).toBeCloseTo(6.35, 6);
+  });
+
+  it("clamps result to [0, duration]", () => {
+    expect(phaseAlignedSeekTime(0.05, 120, 0.5, 0.1, 120, 0, 10)).toBeGreaterThanOrEqual(0);
+    expect(phaseAlignedSeekTime(9.95, 120, 0, 0.4, 120, 0, 10)).toBeLessThanOrEqual(10);
+  });
+});
+
+describe("audioBufferToWav", () => {
+  it("encodes a valid 16-bit PCM RIFF/WAVE Blob with interleaved samples", async () => {
+    const ch0 = new Float32Array([0, 0.5, -0.5, 1]);
+    const ch1 = new Float32Array([0, -0.5, 0.5, -1]);
+    const mockBuffer = {
+      numberOfChannels: 2,
+      sampleRate: 44100,
+      length: 4,
+      duration: 4 / 44100,
+      getChannelData: (ch: number) => (ch === 0 ? ch0 : ch1),
+    } as unknown as AudioBuffer;
+
+    const blob = audioBufferToWav(mockBuffer);
+    expect(blob.type).toBe("audio/wav");
+    // 44 byte header + 4 frames * 2 channels * 2 bytes = 60 bytes
+    expect(blob.size).toBe(60);
+
+    const buf = await blob.arrayBuffer();
+    const view = new DataView(buf);
+    const ascii = (offset: number, len: number) =>
+      String.fromCharCode(...new Uint8Array(buf, offset, len));
+
+    expect(ascii(0, 4)).toBe("RIFF");
+    expect(view.getUint32(4, true)).toBe(52);
+    expect(ascii(8, 4)).toBe("WAVE");
+    expect(ascii(12, 4)).toBe("fmt ");
+    expect(view.getUint32(16, true)).toBe(16);
+    expect(view.getUint16(20, true)).toBe(1); // PCM
+    expect(view.getUint16(22, true)).toBe(2); // 2 channels
+    expect(view.getUint32(24, true)).toBe(44100);
+    expect(view.getUint16(34, true)).toBe(16); // 16-bit
+    expect(ascii(36, 4)).toBe("data");
+    expect(view.getUint32(40, true)).toBe(16);
+
+    // Check interleaved samples: frame 0 = (0, 0), frame 3 = (32767, -32768)
+    expect(view.getInt16(44, true)).toBe(0);
+    expect(view.getInt16(46, true)).toBe(0);
+    expect(view.getInt16(56, true)).toBe(32767);
+    expect(view.getInt16(58, true)).toBe(-32768);
   });
 });

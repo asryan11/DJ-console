@@ -1,15 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  deleteSamplerPad,
+  fetchSavedPads,
   fetchTracks,
   getStemStatus,
+  samplerPadAudioUrl,
   saveHotCues,
+  saveSamplerPad,
   scanFolders,
   stemAudioUrl,
   trackAudioUrl,
   triggerStemSplit,
   uploadTrack,
 } from "../api/client";
-import type { HotCue, StemStatusResponse, TrackInfo } from "../types/dj";
+import type { HotCue, SavedPadInfo, StemStatusResponse, TrackInfo } from "../types/dj";
 
 const sampleTrack: TrackInfo = {
   id: "id_1",
@@ -153,5 +157,83 @@ describe("API client requests", () => {
     const ready = await getStemStatus("id_1");
     expect(ready.status).toBe("ready");
     expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/tracks/id_1/stems/status");
+  });
+
+  it("samplerPadAudioUrl builds pad audio URL", () => {
+    expect(samplerPadAudioUrl(3)).toBe("/api/sampler/pads/3/audio");
+  });
+
+  it("fetchSavedPads returns saved sampler pads on 200", async () => {
+    const saved: SavedPadInfo[] = [
+      {
+        pad_index: 4,
+        label: "Hook",
+        loop: true,
+        bpm_sync: true,
+        original_bpm: 124,
+        source_type: "capture",
+      },
+    ];
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(saved), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await fetchSavedPads();
+    expect(res).toEqual(saved);
+    expect(fetchMock).toHaveBeenCalledWith("/api/sampler/pads");
+  });
+
+  it("saveSamplerPad puts FormData and returns SavedPadInfo", async () => {
+    const saved: SavedPadInfo = {
+      pad_index: 5,
+      label: "Horn",
+      loop: false,
+      bpm_sync: false,
+      original_bpm: null,
+      source_type: "file",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(saved), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const wavBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: "audio/wav" });
+    const res = await saveSamplerPad(5, wavBlob, {
+      label: "Horn",
+      loop: false,
+      bpmSync: false,
+      originalBpm: null,
+      sourceType: "file",
+    });
+    expect(res).toEqual(saved);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/sampler/pads/5");
+    expect(init?.method).toBe("PUT");
+    expect(init?.body).toBeInstanceOf(FormData);
+    const fd = init?.body as FormData;
+    expect(fd.get("label")).toBe("Horn");
+    expect(fd.get("source_type")).toBe("file");
+    expect(fd.get("original_bpm")).toBeNull();
+  });
+
+  it("deleteSamplerPad sends DELETE request", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ deleted: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await deleteSamplerPad(4);
+    expect(fetchMock).toHaveBeenCalledWith("/api/sampler/pads/4", { method: "DELETE" });
   });
 });

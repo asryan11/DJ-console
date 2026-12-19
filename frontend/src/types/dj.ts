@@ -15,9 +15,20 @@ export interface TrackInfo {
   file_path: string;
   duration: number;
   bpm: number;
+  key?: string;
+  beat_offset?: number;
   peaks: number[];
   hot_cues: HotCue[];
   stems_status: StemStatus;
+}
+
+export interface SavedPadInfo {
+  pad_index: number;
+  label: string;
+  loop: boolean;
+  bpm_sync: boolean;
+  original_bpm: number | null;
+  source_type: "sfx" | "file" | "capture";
 }
 
 export interface StemStatusResponse {

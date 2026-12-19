@@ -28,6 +28,10 @@ export class AudioEngine {
   private dualDest: MediaStreamAudioDestinationNode | null = null;
   private dualAudioEl: HTMLAudioElement | null = null;
 
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
+  private mediaRecorder: MediaRecorder | null = null;
+  private recordedChunks: Blob[] = [];
+
   private timeDomainData: Uint8Array<ArrayBuffer> | null = null;
 
   public samplerInput!: GainNode;
@@ -219,6 +223,80 @@ export class AudioEngine {
     }
     const rms = Math.sqrt(sumSq / this.timeDomainData.length);
     return clamp(rms * 2.2, 0, 1);
+  }
+
+  public isRecording(): boolean {
+    return this.mediaRecorder !== null && this.mediaRecorder.state === "recording";
+  }
+
+  public startRecording(): boolean {
+    if (!this.context || typeof MediaRecorder === "undefined" || this.isRecording()) {
+      return false;
+    }
+
+    try {
+      const dest = this.context.createMediaStreamDestination();
+      this.masterGain.connect(dest);
+
+      const mimeType =
+        typeof MediaRecorder.isTypeSupported === "function" &&
+        MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : "";
+      const recorder = mimeType
+        ? new MediaRecorder(dest.stream, { mimeType })
+        : new MediaRecorder(dest.stream);
+
+      this.recordedChunks = [];
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) {
+          this.recordedChunks.push(event.data);
+        }
+      };
+
+      this.recordDest = dest;
+      this.mediaRecorder = recorder;
+      recorder.start();
+      return true;
+    } catch {
+      this.cleanupRecording();
+      return false;
+    }
+  }
+
+  public stopRecording(): Promise<Blob | null> {
+    const recorder = this.mediaRecorder;
+    if (!recorder || recorder.state === "inactive") {
+      this.cleanupRecording();
+      return Promise.resolve(null);
+    }
+
+    return new Promise((resolve) => {
+      const mimeType = recorder.mimeType || "audio/webm";
+      recorder.onstop = () => {
+        const blob = new Blob(this.recordedChunks, { type: mimeType });
+        this.cleanupRecording();
+        resolve(blob);
+      };
+      recorder.onerror = () => {
+        this.cleanupRecording();
+        resolve(null);
+      };
+      recorder.stop();
+    });
+  }
+
+  private cleanupRecording(): void {
+    if (this.recordDest) {
+      try {
+        this.masterGain.disconnect(this.recordDest);
+      } catch {
+        // Already disconnected
+      }
+      this.recordDest = null;
+    }
+    this.mediaRecorder = null;
+    this.recordedChunks = [];
   }
 
   private teardownHeadphoneRouting(): void {

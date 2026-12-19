@@ -53,3 +53,91 @@ export function filterParams(knob: number): {
     bypass: false,
   };
 }
+
+/**
+ * Compute a seek time on the target deck that aligns its beat phase with the source deck,
+ * choosing the beat nearest `targetCurrentTime` and clamping to `[0, duration]`.
+ */
+export function phaseAlignedSeekTime(
+  targetCurrentTime: number,
+  targetBpm: number,
+  targetBeatOffset: number,
+  sourceCurrentTime: number,
+  sourceBpm: number,
+  sourceBeatOffset: number,
+  duration: number
+): number {
+  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  if (
+    !Number.isFinite(targetBpm) ||
+    !Number.isFinite(sourceBpm) ||
+    targetBpm <= 0 ||
+    sourceBpm <= 0
+  ) {
+    return clamp(targetCurrentTime, 0, safeDuration);
+  }
+
+  const sourceBeatSec = 60 / sourceBpm;
+  const sourcePhase =
+    (((sourceCurrentTime - sourceBeatOffset) % sourceBeatSec) + sourceBeatSec) %
+    sourceBeatSec /
+    sourceBeatSec;
+
+  const targetBeatSec = 60 / targetBpm;
+  const k = Math.round((targetCurrentTime - targetBeatOffset) / targetBeatSec - sourcePhase);
+  const candidate = targetBeatOffset + (k + sourcePhase) * targetBeatSec;
+  return clamp(candidate, 0, safeDuration);
+}
+
+function writeAscii(view: DataView, offset: number, text: string): void {
+  for (let i = 0; i < text.length; i++) {
+    view.setUint8(offset + i, text.charCodeAt(i));
+  }
+}
+
+/**
+ * Encode an AudioBuffer as a 16-bit PCM RIFF/WAVE Blob.
+ */
+export function audioBufferToWav(buffer: AudioBuffer): Blob {
+  const numChannels = Math.max(1, buffer.numberOfChannels);
+  const sampleRate = buffer.sampleRate;
+  const length = buffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const byteRate = sampleRate * blockAlign;
+  const dataSize = length * blockAlign;
+
+  const arrayBuffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(arrayBuffer);
+
+  writeAscii(view, 0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(view, 8, "WAVE");
+  writeAscii(view, 12, "fmt ");
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true); // bits per sample
+  writeAscii(view, 36, "data");
+  view.setUint32(40, dataSize, true);
+
+  const channels: Float32Array[] = [];
+  for (let ch = 0; ch < numChannels; ch++) {
+    channels.push(buffer.getChannelData(ch));
+  }
+
+  let offset = 44;
+  for (let i = 0; i < length; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      const sample = clamp(channels[ch][i] ?? 0, -1, 1);
+      const int16 = sample < 0 ? Math.round(sample * 0x8000) : Math.round(sample * 0x7fff);
+      view.setInt16(offset, int16, true);
+      offset += 2;
+    }
+  }
+
+  return new Blob([view], { type: "audio/wav" });
+}

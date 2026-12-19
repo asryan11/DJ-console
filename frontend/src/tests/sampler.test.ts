@@ -1,6 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SamplerEngine } from "../audio/SamplerEngine";
 import type { AudioEngine } from "../audio/AudioEngine";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 interface MockSourceNode {
   buffer: AudioBuffer | null;
@@ -201,5 +206,71 @@ describe("SamplerEngine", () => {
     expect(cleared.loop).toBe(false);
     expect(cleared.bpmSync).toBe(false);
     expect(cleared.isPlaying).toBe(false);
+  });
+
+  it("loadSavedPads fetches saved pads and decodes audio, failing gracefully when offline", async () => {
+    const { engine, mockContext, decodedBuffer } = createMockEngine();
+    const sampler = new SamplerEngine(engine);
+
+    const savedMeta = [
+      {
+        pad_index: 6,
+        label: "Saved Vocal",
+        loop: true,
+        bpm_sync: true,
+        original_bpm: 126,
+        source_type: "capture",
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(savedMeta), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(new Uint8Array([82, 73, 70, 70]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pads = await sampler.loadSavedPads();
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/sampler/pads");
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/sampler/pads/6/audio");
+    expect(mockContext.decodeAudioData).toHaveBeenCalledTimes(1);
+    expect(pads[6].label).toBe("Saved Vocal");
+    expect(pads[6].sourceType).toBe("capture");
+    expect(pads[6].loop).toBe(true);
+    expect(pads[6].bpmSync).toBe(true);
+    expect(pads[6].originalBpm).toBe(126);
+    expect(pads[6].buffer).toBe(decodedBuffer);
+
+    // Offline failure should not throw
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network offline")));
+    await expect(sampler.loadSavedPads()).resolves.toHaveLength(8);
+  });
+
+  it("persists captures, option updates, and deletions non-blockingly", async () => {
+    const { engine } = createMockEngine();
+    const sampler = new SamplerEngine(engine);
+
+    const fetchMock = vi.fn().mockRejectedValue(new Error("Server busy"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Should not throw even when fetch rejects
+    const pad = sampler.captureFromDeck(4, "A", 0, 2, false, 120, "Slice");
+    expect(pad).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/sampler/pads/4",
+      expect.objectContaining({ method: "PUT" }),
+    );
+
+    sampler.setPadOptions(4, { loop: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    sampler.clearPad(4);
+    expect(fetchMock).toHaveBeenCalledWith("/api/sampler/pads/4", { method: "DELETE" });
+
+    // Wait a microtask to ensure no unhandled rejection occurs
+    await Promise.resolve();
   });
 });

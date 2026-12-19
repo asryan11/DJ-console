@@ -1,4 +1,4 @@
-import type { HotCue, StemName, StemStatusResponse, TrackInfo } from "../types/dj";
+import type { HotCue, SavedPadInfo, StemName, StemStatusResponse, TrackInfo } from "../types/dj";
 
 async function parseJsonResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -74,4 +74,48 @@ export function trackAudioUrl(trackId: string): string {
 
 export function stemAudioUrl(trackId: string, stem: StemName): string {
   return `/api/tracks/${encodeURIComponent(trackId)}/stems/${encodeURIComponent(stem)}`;
+}
+
+export async function fetchSavedPads(): Promise<SavedPadInfo[]> {
+  const response = await fetch("/api/sampler/pads");
+  return parseJsonResponse<SavedPadInfo[]>(response);
+}
+
+export async function saveSamplerPad(
+  padIndex: number,
+  wavBlob: Blob,
+  meta: {
+    label: string;
+    loop: boolean;
+    bpmSync: boolean;
+    originalBpm: number | null;
+    sourceType: "file" | "capture";
+  }
+): Promise<SavedPadInfo> {
+  const formData = new FormData();
+  formData.append("file", wavBlob, `pad-${padIndex}.wav`);
+  formData.append("label", meta.label);
+  formData.append("loop", String(meta.loop));
+  formData.append("bpm_sync", String(meta.bpmSync));
+  if (meta.originalBpm !== null) {
+    formData.append("original_bpm", String(meta.originalBpm));
+  }
+  formData.append("source_type", meta.sourceType);
+
+  const response = await fetch(`/api/sampler/pads/${padIndex}`, {
+    method: "PUT",
+    body: formData,
+  });
+  return parseJsonResponse<SavedPadInfo>(response);
+}
+
+export async function deleteSamplerPad(padIndex: number): Promise<void> {
+  const response = await fetch(`/api/sampler/pads/${padIndex}`, {
+    method: "DELETE",
+  });
+  await parseJsonResponse<unknown>(response);
+}
+
+export function samplerPadAudioUrl(padIndex: number): string {
+  return `/api/sampler/pads/${padIndex}/audio`;
 }
