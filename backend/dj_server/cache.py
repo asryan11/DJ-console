@@ -29,6 +29,8 @@ class TrackMetadata:
     peaks: list[float] = field(default_factory=list)
     hot_cues: list[dict[str, Any]] = field(default_factory=list)
     stems_status: str = "not_split"
+    key: str = ""
+    beat_offset: float = 0.0
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TrackMetadata:
@@ -41,6 +43,8 @@ class TrackMetadata:
             peaks=[float(v) for v in data.get("peaks", [])],
             hot_cues=[dict(cue) for cue in data.get("hot_cues", [])],
             stems_status=str(data.get("stems_status", "not_split")),
+            key=str(data.get("key", "")),
+            beat_offset=float(data.get("beat_offset", 0.0)),
         )
 
     def to_dict(self) -> dict[str, Any]:

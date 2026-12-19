@@ -76,12 +76,12 @@ def test_scan_recursive_skips_corrupt_and_reuses_cache(
 
     # Ensure second scan skips re-analyzing already cached track_id
     def _fail_if_called(*args, **kwargs):  # pragma: no cover - defensive test hook
-        raise AssertionError("analyze_audio_file should not be called for cached tracks")
+        raise AssertionError("analyze_audio_details should not be called for cached tracks")
 
     # Patch only if library already imported; test behavior via cues preservation + call count
     import dj_server.library as library_mod
 
-    monkeypatch.setattr(library_mod, "analyze_audio_file", _fail_if_called)
+    monkeypatch.setattr(library_mod, "analyze_audio_details", _fail_if_called)
 
     # Corrupt file would trigger analyze_audio_file again if left, so remove it before checking cache hit
     (music_dir / "corrupt.wav").unlink()

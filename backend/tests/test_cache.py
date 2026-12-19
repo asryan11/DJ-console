@@ -54,6 +54,37 @@ def test_metadata_store_list_all_missing_and_persistence(tmp_path: Path):
     assert len(items) == 1
     assert items[0].title == "Dhol Beat 🥁"
     assert items[0].stems_status == "not_split"
+    assert items[0].key == ""
+    assert items[0].beat_offset == 0.0
+
+
+def test_metadata_from_dict_legacy_and_with_key_beat_offset(tmp_path: Path):
+    legacy = {
+        "id": "legacy1",
+        "title": "Legacy Track",
+        "file_path": str(tmp_path / "legacy.mp3"),
+        "duration": 210.0,
+        "bpm": 124.0,
+        "peaks": [0.1, 0.5],
+        "hot_cues": [],
+        "stems_status": "not_split",
+    }
+    meta_legacy = TrackMetadata.from_dict(legacy)
+    assert meta_legacy.key == ""
+    assert meta_legacy.beat_offset == 0.0
+
+    modern = {
+        **legacy,
+        "id": "modern1",
+        "key": "8A (Am)",
+        "beat_offset": 0.125,
+    }
+    meta_modern = TrackMetadata.from_dict(modern)
+    assert meta_modern.key == "8A (Am)"
+    assert meta_modern.beat_offset == 0.125
+    serialized = meta_modern.to_dict()
+    assert serialized["key"] == "8A (Am)"
+    assert serialized["beat_offset"] == 0.125
 
 
 def test_config_settings_and_ffmpeg(tmp_path: Path, monkeypatch):

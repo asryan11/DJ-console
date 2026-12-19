@@ -6,7 +6,7 @@ import mimetypes
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, File, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from dj_server.cache import MetadataStore
 from dj_server.config import Settings, get_settings
 from dj_server.library import LibraryService
+from dj_server.sampler_store import SamplerStore
 from dj_server.stems import STEM_NAMES, StemService
 
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     store = MetadataStore(resolved_settings.cache_dir)
     library = LibraryService(resolved_settings, store)
     stems = StemService(resolved_settings, store)
+    sampler = SamplerStore(resolved_settings.cache_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -74,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.store = store
     application.state.library = library
     application.state.stems = stems
+    application.state.sampler = sampler
 
     application.add_middleware(
         CORSMiddleware,
@@ -151,6 +154,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if stem_path is None:
             raise HTTPException(status_code=404, detail="Stem file not found")
         return FileResponse(path=stem_path, media_type="audio/wav")
+
+    @application.get("/api/sampler/pads")
+    async def list_sampler_pads() -> list[dict[str, Any]]:
+        return sampler.list_pads()
+
+    @application.put("/api/sampler/pads/{pad_index}")
+    async def save_sampler_pad(
+        pad_index: int,
+        file: UploadFile = File(...),
+        label: str = Form(...),
+        loop: bool = Form(False),
+        bpm_sync: bool = Form(False),
+        original_bpm: float | None = Form(None),
+        source_type: str = Form("capture"),
+    ) -> dict[str, Any]:
+        data = await file.read()
+        meta = {
+            "label": label,
+            "loop": loop,
+            "bpm_sync": bpm_sync,
+            "original_bpm": original_bpm,
+            "source_type": source_type,
+        }
+        try:
+            return await run_in_threadpool(sampler.save_pad, pad_index, data, meta)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.get("/api/sampler/pads/{pad_index}/audio")
+    async def get_sampler_pad_audio(pad_index: int) -> FileResponse:
+        audio_path = sampler.get_pad_audio(pad_index)
+        if audio_path is None:
+            raise HTTPException(status_code=404, detail="Sampler pad audio not found")
+        return FileResponse(path=audio_path, media_type="audio/wav")
+
+    @application.delete("/api/sampler/pads/{pad_index}")
+    async def delete_sampler_pad(pad_index: int) -> dict[str, bool]:
+        try:
+            await run_in_threadpool(sampler.delete_pad, pad_index)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"deleted": True}
 
     if FRONTEND_DIST_DIR.is_dir():
         application.mount("/", StaticFiles(directory=str(FRONTEND_DIST_DIR), html=True), name="frontend")

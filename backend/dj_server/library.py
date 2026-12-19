@@ -6,7 +6,7 @@ import re
 import uuid
 from pathlib import Path, PurePosixPath
 
-from dj_server.analysis import analyze_audio_file
+from dj_server.analysis import analyze_audio_details
 from dj_server.cache import MetadataStore, TrackMetadata, compute_track_id
 from dj_server.config import SUPPORTED_EXTENSIONS, Settings
 
@@ -103,7 +103,7 @@ class LibraryService:
                 continue
 
             try:
-                duration, bpm, peaks = analyze_audio_file(file_path)
+                analysis = analyze_audio_details(file_path)
             except Exception as exc:
                 logger.warning("Skipping corrupt or undecodable audio file %s: %s", file_path, exc)
                 continue
@@ -112,9 +112,11 @@ class LibraryService:
                 id=track_id,
                 title=file_path.stem,
                 file_path=str(file_path),
-                duration=duration,
-                bpm=bpm,
-                peaks=peaks,
+                duration=analysis.duration,
+                bpm=analysis.bpm,
+                peaks=analysis.peaks,
+                key=analysis.key,
+                beat_offset=analysis.beat_offset,
             )
             self.store.upsert(meta)
             tracks.append(meta)
@@ -134,7 +136,7 @@ class LibraryService:
         try:
             tmp_path.write_bytes(data)
             try:
-                duration, bpm, peaks = analyze_audio_file(tmp_path)
+                analysis = analyze_audio_details(tmp_path)
             except Exception as exc:
                 raise ValueError(f"Invalid or corrupt audio file: {clean_name}") from exc
 
@@ -153,9 +155,11 @@ class LibraryService:
             id=track_id,
             title=stem,
             file_path=str(resolved_dest),
-            duration=duration,
-            bpm=bpm,
-            peaks=peaks,
+            duration=analysis.duration,
+            bpm=analysis.bpm,
+            peaks=analysis.peaks,
+            key=analysis.key,
+            beat_offset=analysis.beat_offset,
         )
         self.store.upsert(meta)
         return meta

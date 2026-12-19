@@ -8,7 +8,12 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from dj_server.analysis import analyze_audio_file, ensure_ffmpeg_on_path
+from dj_server.analysis import (
+    AudioAnalysisResult,
+    analyze_audio_details,
+    analyze_audio_file,
+    ensure_ffmpeg_on_path,
+)
 
 
 def test_ensure_ffmpeg_returns_executable_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -76,3 +81,27 @@ def test_analyze_audio_file_missing_raises_value_error(tmp_path: Path):
 
     with pytest.raises(ValueError):
         analyze_audio_file(missing)
+
+
+def test_analyze_audio_details_returns_key_and_beat_offset(sample_wav: Path):
+    result = analyze_audio_details(sample_wav, num_peaks=200)
+    assert isinstance(result, AudioAnalysisResult)
+    assert 1.9 <= result.duration <= 2.1
+    assert 60.0 <= result.bpm <= 200.0
+    assert len(result.peaks) == 200
+    assert isinstance(result.key, str)
+    assert len(result.key) > 0
+    assert "(" in result.key and ")" in result.key
+    assert isinstance(result.beat_offset, float)
+    assert 0.0 <= result.beat_offset <= 2.0
+
+
+def test_analyze_audio_details_silent_returns_empty_key_and_zero_offset(tmp_path: Path):
+    silent_wav = tmp_path / "silent_details.wav"
+    sr = 22050
+    sf.write(silent_wav, np.zeros(sr * 2, dtype=np.float32), sr, subtype="PCM_16")
+
+    result = analyze_audio_details(silent_wav, num_peaks=100)
+    assert result.bpm == 120.0
+    assert result.key == ""
+    assert result.beat_offset == 0.0
