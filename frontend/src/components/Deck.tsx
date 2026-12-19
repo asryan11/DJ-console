@@ -84,11 +84,14 @@ export function Deck({
     other: false,
   });
 
-  // Reset stem strip UI when a new track loads or stems reload
+  // Reset stem strip UI and Web Audio stem gains when a new track loads or stems reload
   useEffect(() => {
     setStemLevels({ vocals: 1, drums: 1, bass: 1, other: 1 });
     setStemMuted({ vocals: false, drums: false, bass: false, other: false });
-  }, [track?.id, stemsLoaded]);
+    for (const { key } of STEM_META) {
+      deckAudio.setStemGain(key, 1);
+    }
+  }, [deckAudio, track?.id, stemsLoaded]);
 
   // Update elapsed / remaining clock smoothly
   useEffect(() => {
