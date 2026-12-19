@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from dj_server.analysis import analyze_audio_file, ensure_ffmpeg_on_path
+
+
+def test_ensure_ffmpeg_returns_executable_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DJ_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
+    monkeypatch.delenv("FFMPEG_BINARY", raising=False)
+    monkeypatch.delenv("AUDIOREAD_FFMPEG_EXE", raising=False)
+
+    exe = ensure_ffmpeg_on_path()
+    assert Path(exe).exists()
+    assert Path(os.environ["FFMPEG_BINARY"]) == Path(exe)
+    assert Path(os.environ["AUDIOREAD_FFMPEG_EXE"]) == Path(exe)
+
+
+def test_analyze_audio_file_returns_duration_bpm_and_peaks(sample_wav: Path):
+    duration, bpm, peaks = analyze_audio_file(sample_wav, num_peaks=200)
+    assert 1.9 <= duration <= 2.1
+    assert 60.0 <= bpm <= 200.0
+    assert len(peaks) == 200
+    assert all(0.0 <= p <= 1.0 for p in peaks)
+
+
+def test_analyze_audio_file_mp3_via_bundled_ffmpeg(
+    sample_wav: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("DJ_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
+    exe = ensure_ffmpeg_on_path(tmp_path / "cache")
+    mp3_path = tmp_path / "sample.mp3"
+    subprocess.run(
+        [exe, "-y", "-i", str(sample_wav), "-codec:a", "libmp3lame", "-q:a", "4", str(mp3_path)],
+        check=True,
+        capture_output=True,
+    )
+
+    duration, bpm, peaks = analyze_audio_file(mp3_path, num_peaks=150)
+    assert 1.9 <= duration <= 2.2
+    assert 60.0 <= bpm <= 200.0
+    assert len(peaks) == 150
+    assert all(0.0 <= p <= 1.0 for p in peaks)
+
+
+def test_analyze_audio_file_silent_audio_defaults_bpm_and_zero_peaks(tmp_path: Path):
+    silent_wav = tmp_path / "silent.wav"
+    sr = 22050
+    sf.write(silent_wav, np.zeros(sr * 2, dtype=np.float32), sr, subtype="PCM_16")
+
+    duration, bpm, peaks = analyze_audio_file(silent_wav, num_peaks=100)
+    assert 1.9 <= duration <= 2.1
+    assert bpm == 120.0
+    assert len(peaks) == 100
+    assert all(p == 0.0 for p in peaks)
+
+
+def test_analyze_audio_file_corrupt_raises_value_error(tmp_path: Path):
+    corrupt_wav = tmp_path / "corrupt.wav"
+    corrupt_wav.write_bytes(b"not a valid audio file at all 12345")
+
+    with pytest.raises(ValueError):
+        analyze_audio_file(corrupt_wav)
+
+
+def test_analyze_audio_file_missing_raises_value_error(tmp_path: Path):
+    missing = tmp_path / "does_not_exist.mp3"
+
+    with pytest.raises(ValueError):
+        analyze_audio_file(missing)
