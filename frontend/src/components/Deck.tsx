@@ -176,39 +176,41 @@ export function Deck({
     }
   };
 
-  const handleSetSweetSpot = async (kind: "in" | "out") => {
+  const updateSweetSpot = async (
+    nextIn: number | null,
+    nextOut: number | null,
+    fallbackError: string
+  ) => {
+    if (!track) return;
+    const prevIn = track.sweet_spot_in ?? null;
+    const prevOut = track.sweet_spot_out ?? null;
+    onSweetSpotUpdated(track.id, nextIn, nextOut);
+    try {
+      const updated = await saveSweetSpot(track.id, nextIn, nextOut);
+      onSweetSpotUpdated(
+        track.id,
+        updated.sweet_spot_in ?? null,
+        updated.sweet_spot_out ?? null
+      );
+    } catch (err) {
+      onSweetSpotUpdated(track.id, prevIn, prevOut);
+      onError(err instanceof Error ? err.message : fallbackError);
+    }
+  };
+
+  const handleSetSweetSpot = (kind: "in" | "out") => {
     if (!track) return;
     const now = deckAudio.getCurrentTime();
     const nextIn = kind === "in" ? now : (track.sweet_spot_in ?? null);
     const nextOut = kind === "out" ? now : (track.sweet_spot_out ?? null);
-    onSweetSpotUpdated(track.id, nextIn, nextOut);
-    try {
-      const updated = await saveSweetSpot(track.id, nextIn, nextOut);
-      onSweetSpotUpdated(
-        track.id,
-        updated.sweet_spot_in ?? null,
-        updated.sweet_spot_out ?? null
-      );
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to save sweet spot.");
-    }
+    return updateSweetSpot(nextIn, nextOut, "Failed to save sweet spot.");
   };
 
-  const handleClearSweetSpot = async (kind: "in" | "out") => {
+  const handleClearSweetSpot = (kind: "in" | "out") => {
     if (!track) return;
     const nextIn = kind === "in" ? null : (track.sweet_spot_in ?? null);
     const nextOut = kind === "out" ? null : (track.sweet_spot_out ?? null);
-    onSweetSpotUpdated(track.id, nextIn, nextOut);
-    try {
-      const updated = await saveSweetSpot(track.id, nextIn, nextOut);
-      onSweetSpotUpdated(
-        track.id,
-        updated.sweet_spot_in ?? null,
-        updated.sweet_spot_out ?? null
-      );
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to clear sweet spot.");
-    }
+    return updateSweetSpot(nextIn, nextOut, "Failed to clear sweet spot.");
   };
 
   const applyStemState = (levels: Record<StemName, number>, muted: Record<StemName, boolean>) => {

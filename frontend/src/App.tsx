@@ -681,6 +681,9 @@ function DjConsole() {
           : Math.max(0, Math.min(toState.track.duration, plan.entryTime));
 
       toAudio.seek(entrySeek);
+      const startPos = crossfadeSweepValue(fromDeck, 0);
+      audioEngine.setCrossfader(startPos);
+      setCrossfader(startPos);
       void toAudio.play();
       setToState((prev) => ({ ...prev, isPlaying: true }));
 
