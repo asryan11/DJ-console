@@ -7,13 +7,14 @@ from typing import Any
 from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from dj_server.cache import MetadataStore
 from dj_server.config import Settings, get_settings
 from dj_server.library import LibraryService
+from dj_server.stems import STEM_NAMES, StemService
 
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -57,11 +58,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     store = MetadataStore(resolved_settings.cache_dir)
     library = LibraryService(resolved_settings, store)
+    stems = StemService(resolved_settings, store)
 
     application = FastAPI(title="Local DJ Console API")
     application.state.settings = resolved_settings
     application.state.store = store
     application.state.library = library
+    application.state.stems = stems
 
     application.add_middleware(
         CORSMiddleware,
@@ -112,6 +115,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if updated is None:
             raise HTTPException(status_code=404, detail="Track not found")
         return updated.to_dict()
+
+    @application.post("/api/tracks/{track_id}/stems")
+    async def enqueue_track_stems(track_id: str) -> JSONResponse:
+        try:
+            status = stems.enqueue(track_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Track not found") from exc
+        status_code = 200 if status["status"] == "ready" else 202
+        return JSONResponse(content=status, status_code=status_code)
+
+    @application.get("/api/tracks/{track_id}/stems/status")
+    async def get_track_stems_status(track_id: str) -> dict[str, Any]:
+        try:
+            return stems.get_status(track_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Track not found") from exc
+
+    @application.get("/api/tracks/{track_id}/stems/{stem_name}")
+    async def get_track_stem_audio(track_id: str, stem_name: str) -> FileResponse:
+        if stem_name not in STEM_NAMES:
+            raise HTTPException(status_code=400, detail=f"Invalid stem name: {stem_name}")
+        if store.get(track_id) is None:
+            raise HTTPException(status_code=404, detail="Track not found")
+        stem_path = stems.get_stem_path(track_id, stem_name)
+        if stem_path is None:
+            raise HTTPException(status_code=404, detail="Stem file not found")
+        return FileResponse(path=stem_path, media_type="audio/wav")
 
     if FRONTEND_DIST_DIR.is_dir():
         application.mount("/", StaticFiles(directory=str(FRONTEND_DIST_DIR), html=True), name="frontend")
