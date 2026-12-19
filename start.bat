@@ -31,6 +31,7 @@ if not errorlevel 1 (
 
 echo Starting PulseDeck DJ Server (Local + Wi-Fi LAN)...
 set "PYTHONPATH=%BACKEND_DIR%"
+ver >nul
 start "PulseDeck DJ Server" /D "%BACKEND_DIR%" /MIN "%VENV_PYTHON%" -m uvicorn dj_server.app:app --host 0.0.0.0 --port 8000
 if errorlevel 1 (
     echo [ERROR] Failed to launch the PulseDeck DJ Server process.
