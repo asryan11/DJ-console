@@ -2,12 +2,18 @@ import { useState } from "react";
 import { Headphones } from "lucide-react";
 import { audioEngine } from "../audio/AudioEngine";
 import type { DeckAudio } from "../audio/DeckAudio";
-import type { DeckId } from "../types/dj";
+import type { DeckId, TransitionBeats } from "../types/dj";
 
 interface MixerProps {
   crossfader: number;
   onCrossfaderChange: (pos: number) => void;
   onEnsureAudio: () => Promise<void>;
+  armedMix: boolean;
+  transitionBeats: TransitionBeats;
+  transitionStatus: string | null;
+  canArmMix: boolean;
+  onToggleArmMix: () => void;
+  onTransitionBeatsChange: (beats: TransitionBeats) => void;
 }
 
 interface ChannelState {
@@ -46,10 +52,21 @@ const EQ_BANDS: readonly { key: EqBand; killKey: "killHigh" | "killMid" | "killL
   { key: "low", killKey: "killLow", label: "LOW" },
 ];
 
-export function Mixer({ crossfader, onCrossfaderChange, onEnsureAudio }: MixerProps) {
+export function Mixer({
+  crossfader,
+  onCrossfaderChange,
+  onEnsureAudio,
+  armedMix,
+  transitionBeats,
+  transitionStatus,
+  canArmMix,
+  onToggleArmMix,
+  onTransitionBeatsChange,
+}: MixerProps) {
   const [channelA, setChannelA] = useState<ChannelState>(DEFAULT_CHANNEL_STATE);
   const [channelB, setChannelB] = useState<ChannelState>(DEFAULT_CHANNEL_STATE);
   const [cueMix, setCueMix] = useState<number>(0);
+  const [sweepFx, setSweepFx] = useState<number>(0);
 
   const getDeckAudio = (deckId: DeckId): DeckAudio | undefined =>
     deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
@@ -304,6 +321,71 @@ export function Mixer({ crossfader, onCrossfaderChange, onEnsureAudio }: MixerPr
             }}
             aria-label="Cue Master Blend"
           />
+        </div>
+
+        <div className="eq-row">
+          <div className="eq-row-head">
+            <span>SWEEP</span>
+            <span>
+              {Math.abs(sweepFx) < 0.04 ? "OFF" : `${Math.round(Math.abs(sweepFx) * 100)}%`}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={-1}
+            max={1}
+            step={0.01}
+            value={sweepFx}
+            onChange={(e) => {
+              const next = parseFloat(e.target.value);
+              setSweepFx(next);
+              void onEnsureAudio().then(() => audioEngine.setSweepFx(next));
+            }}
+            onDoubleClick={() => {
+              setSweepFx(0);
+              void onEnsureAudio().then(() => audioEngine.setSweepFx(0));
+            }}
+            aria-label="Sweep FX"
+            title="Noise Sweep FX (-1 to +1, double-click to reset)"
+          />
+        </div>
+
+        <div className="sweet-mix-box">
+          <div className="sweet-mix-head">
+            <span className="control-label">Sweet Spot Transition</span>
+            {armedMix && transitionStatus && (
+              <span className="sweet-mix-status">{transitionStatus}</span>
+            )}
+          </div>
+          <div className="sweet-mix-controls">
+            <button
+              type="button"
+              className={`btn btn-sm ${armedMix ? "btn-danger" : "btn-primary"}`}
+              disabled={!armedMix && !canArmMix}
+              onClick={onToggleArmMix}
+              title={
+                armedMix
+                  ? "Cancel armed transition"
+                  : canArmMix
+                  ? "Arm automatic sweet-spot crossfade transition"
+                  : "Load tracks on both decks to arm transition"
+              }
+            >
+              {armedMix ? "Cancel Mix" : "Arm Mix"}
+            </button>
+            <div className="sweet-mix-beats" role="group" aria-label="Transition Beats">
+              {([4, 8, 16] as const).map((beats) => (
+                <button
+                  key={beats}
+                  type="button"
+                  className={`btn btn-sm ${transitionBeats === beats ? "btn-deck-a active" : ""}`}
+                  onClick={() => onTransitionBeatsChange(beats)}
+                >
+                  {beats}b
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="eq-row">

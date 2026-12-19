@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Disc3, Headphones, HelpCircle, RefreshCw, Volume2, X } from "lucide-react";
+import { AlertTriangle, Check, Disc3, Headphones, HelpCircle, Link, RefreshCw, Volume2, X } from "lucide-react";
 import { audioEngine } from "../audio/AudioEngine";
 import type { HeadphoneMode } from "../types/dj";
 
@@ -41,8 +41,43 @@ export function TopBar({
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const [warning, setWarning] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [copiedGuestLink, setCopiedGuestLink] = useState(false);
 
   const meterFillRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyGuestLink = async () => {
+    const url = `${window.location.origin}/?guest=1`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = url;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+      }
+      setCopiedGuestLink(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopiedGuestLink(false), 2000);
+    } catch {
+      setWarning(`Copy failed — share this link: ${url}`);
+    }
+  };
 
   useEffect(() => {
     let frameId = 0;
@@ -197,6 +232,16 @@ export function TopBar({
           >
             <span className="rec-dot" aria-hidden="true" />
             <span>{isRecording ? `REC ${formatRecTime(recordingSeconds)}` : "REC"}</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void handleCopyGuestLink()}
+            title="Copy mobile guest request link"
+          >
+            {copiedGuestLink ? <Check size={13} color="#22c55e" /> : <Link size={13} />}
+            <span>{copiedGuestLink ? "Copied!" : "Copy Guest Link"}</span>
           </button>
 
           <button

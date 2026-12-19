@@ -200,6 +200,34 @@ export function WaveformCanvas({
       }
       flagHitboxesRef.current = nextHitboxes;
 
+      // Sweet Spot IN / OUT markers
+      const drawSweetSpotMarker = (time: number | null | undefined, label: string, color: string, flagW: number) => {
+        if (time == null || !Number.isFinite(time)) return;
+        const x = (time - startSec) * pxPerSec;
+        if (x < -32 * dpr || x > width + 32 * dpr) return;
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.75 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+
+        const flagH = 15 * dpr;
+        const flagY = height - flagH - 4 * dpr;
+        ctx.fillStyle = color;
+        ctx.fillRect(x, flagY, flagW, flagH);
+
+        ctx.fillStyle = "#090b10";
+        ctx.font = `bold ${9.5 * dpr}px JetBrains Mono, monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, x + flagW / 2, flagY + flagH / 2 + 0.5 * dpr);
+      };
+
+      drawSweetSpotMarker(track.sweet_spot_in, "IN", "#10b981", 22 * dpr);
+      drawSweetSpotMarker(track.sweet_spot_out, "OUT", "#f59e0b", 28 * dpr);
+
       // Center playhead
       const centerX = width / 2;
       ctx.strokeStyle = "#ffffff";
@@ -246,6 +274,18 @@ export function WaveformCanvas({
         const cx = (cue.time / track.duration) * width;
         ctx.fillStyle = cue.color;
         ctx.fillRect(cx - dpr, 0, 2 * dpr, height * 0.35);
+      }
+
+      if (track.sweet_spot_in != null && Number.isFinite(track.sweet_spot_in)) {
+        const ix = (track.sweet_spot_in / track.duration) * width;
+        ctx.fillStyle = "#10b981";
+        ctx.fillRect(ix - dpr, height * 0.55, 2 * dpr, height * 0.45);
+      }
+
+      if (track.sweet_spot_out != null && Number.isFinite(track.sweet_spot_out)) {
+        const ox = (track.sweet_spot_out / track.duration) * width;
+        ctx.fillStyle = "#f59e0b";
+        ctx.fillRect(ox - dpr, height * 0.55, 2 * dpr, height * 0.45);
       }
 
       const currentTime = deckAudio.getCurrentTime();

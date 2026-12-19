@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import {
+  dismissGuestRequest,
+  fetchGuestRequests,
   fetchTracks,
   getStemStatus,
   stemAudioUrl,
@@ -9,15 +11,28 @@ import {
 } from "./api/client";
 import { audioEngine } from "./audio/AudioEngine";
 import type { DeckAudio } from "./audio/DeckAudio";
-import { phaseAlignedSeekTime, syncPlaybackRate } from "./audio/math";
+import {
+  computeTransitionPlan,
+  crossfadeSweepValue,
+  phaseAlignedSeekTime,
+  syncPlaybackRate,
+} from "./audio/math";
 import { SamplerEngine } from "./audio/SamplerEngine";
 import type { SamplerPad } from "./audio/SamplerEngine";
 import { CrateLibrary } from "./components/CrateLibrary";
 import { Deck } from "./components/Deck";
+import { GuestView } from "./components/GuestView";
 import { Mixer } from "./components/Mixer";
 import { SamplerBank } from "./components/SamplerBank";
 import { TopBar } from "./components/TopBar";
-import type { DeckId, HotCue, StemName, TrackInfo } from "./types/dj";
+import type {
+  DeckId,
+  GuestRequest,
+  HotCue,
+  StemName,
+  TrackInfo,
+  TransitionBeats,
+} from "./types/dj";
 
 interface DeckUiState {
   track: TrackInfo | null;
@@ -63,7 +78,7 @@ async function fetchAndDecodeStems(
   return Object.fromEntries(entries) as Record<StemName, AudioBuffer>;
 }
 
-export function App() {
+function DjConsole() {
   const [tracks, setTracks] = useState<TrackInfo[]>([]);
   const [deckA, setDeckA] = useState<DeckUiState>(INITIAL_DECK_STATE);
   const [deckB, setDeckB] = useState<DeckUiState>(INITIAL_DECK_STATE);
@@ -73,12 +88,38 @@ export function App() {
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [errorToast, setErrorToast] = useState<string | null>(null);
 
+  const [queue, setQueue] = useState<TrackInfo[]>([]);
+  const [autoMix, setAutoMix] = useState(false);
+  const [armedMix, setArmedMix] = useState(false);
+  const [transitionBeats, setTransitionBeats] = useState<TransitionBeats>(8);
+  const [transitionStatus, setTransitionStatus] = useState<string | null>(null);
+  const [guestRequests, setGuestRequests] = useState<GuestRequest[]>([]);
+
   const samplerRef = useRef<SamplerEngine>(new SamplerEngine(audioEngine));
   const [pads, setPads] = useState<SamplerPad[]>(() => samplerRef.current.getPads());
   const audioReadyRef = useRef(false);
   const initPromiseRef = useRef<Promise<void> | null>(null);
   const loadSeqRef = useRef<Record<DeckId, number>>({ A: 0, B: 0 });
   const nudgeActiveRef = useRef<Record<DeckId, boolean>>({ A: false, B: false });
+
+  const deckARef = useRef(deckA);
+  deckARef.current = deckA;
+  const deckBRef = useRef(deckB);
+  deckBRef.current = deckB;
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const autoMixRef = useRef(autoMix);
+  autoMixRef.current = autoMix;
+  const transitionBeatsRef = useRef(transitionBeats);
+  transitionBeatsRef.current = transitionBeats;
+  const crossfaderRef = useRef(crossfader);
+  crossfaderRef.current = crossfader;
+  const sweepStateRef = useRef<{
+    fromDeck: DeckId;
+    toDeck: DeckId;
+    startedAtMs: number;
+    durationMs: number;
+  } | null>(null);
 
   const showError = useCallback((msg: string) => {
     setErrorToast(msg);
@@ -126,6 +167,26 @@ export function App() {
       active = false;
     };
   }, [showError]);
+
+  // Poll guest requests every 4s
+  useEffect(() => {
+    let active = true;
+    const loadRequests = () => {
+      fetchGuestRequests()
+        .then((list) => {
+          if (active) setGuestRequests(list);
+        })
+        .catch(() => {
+          // Ignore transient polling errors
+        });
+    };
+    loadRequests();
+    const timer = window.setInterval(loadRequests, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // Track live recording timer
   useEffect(() => {
@@ -438,6 +499,203 @@ export function App() {
     );
   }, []);
 
+  const handleSweetSpotUpdated = useCallback(
+    (trackId: string, sweetSpotIn: number | null, sweetSpotOut: number | null) => {
+      setTracks((prev) =>
+        prev.map((t) =>
+          t.id === trackId
+            ? { ...t, sweet_spot_in: sweetSpotIn, sweet_spot_out: sweetSpotOut }
+            : t
+        )
+      );
+      setDeckA((prev) =>
+        prev.track?.id === trackId
+          ? {
+              ...prev,
+              track: {
+                ...prev.track,
+                sweet_spot_in: sweetSpotIn,
+                sweet_spot_out: sweetSpotOut,
+              },
+            }
+          : prev
+      );
+      setDeckB((prev) =>
+        prev.track?.id === trackId
+          ? {
+              ...prev,
+              track: {
+                ...prev.track,
+                sweet_spot_in: sweetSpotIn,
+                sweet_spot_out: sweetSpotOut,
+              },
+            }
+          : prev
+      );
+    },
+    []
+  );
+
+  const handleBeatRollStart = useCallback(
+    (deckId: DeckId, fraction: number) => {
+      const state = deckId === "A" ? deckA : deckB;
+      if (!state.track || state.isLoadingTrack || !audioReadyRef.current) return;
+      const deckAudio = deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
+      const baseBpm = state.track.bpm > 0 ? state.track.bpm : 120;
+      const durationSec = (60 / baseBpm) * fraction;
+      deckAudio.startBeatRoll(durationSec);
+    },
+    [deckA, deckB]
+  );
+
+  const handleBeatRollEnd = useCallback((deckId: DeckId) => {
+    if (!audioReadyRef.current) return;
+    const deckAudio = deckId === "A" ? audioEngine.deckA : audioEngine.deckB;
+    deckAudio.stopBeatRoll();
+  }, []);
+
+  const handleDismissGuestRequest = useCallback(
+    async (reqId: string) => {
+      try {
+        await dismissGuestRequest(reqId);
+        setGuestRequests((prev) => prev.filter((r) => r.id !== reqId));
+      } catch (err) {
+        showError(err instanceof Error ? err.message : "Failed to dismiss request.");
+      }
+    },
+    [showError]
+  );
+
+  // Armed Transition & Auto-Mix Scheduler
+  useEffect(() => {
+    if (!armedMix) {
+      sweepStateRef.current = null;
+      setTransitionStatus(null);
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (!audioReadyRef.current) {
+        setTransitionStatus("Play a deck to start");
+        return;
+      }
+
+      const activeSweep = sweepStateRef.current;
+      if (activeSweep) {
+        const { fromDeck, startedAtMs, durationMs } = activeSweep;
+        const progress = Math.min(1, (performance.now() - startedAtMs) / Math.max(100, durationMs));
+        const pos = crossfadeSweepValue(fromDeck, progress);
+        audioEngine.setCrossfader(pos);
+        setCrossfader(pos);
+        setTransitionStatus("Sweeping...");
+
+        if (progress >= 1) {
+          const fromAudio = fromDeck === "A" ? audioEngine.deckA : audioEngine.deckB;
+          const setFromState = fromDeck === "A" ? setDeckA : setDeckB;
+          fromAudio.pause();
+          setFromState((prev) => ({ ...prev, isPlaying: false }));
+          sweepStateRef.current = null;
+
+          if (autoMixRef.current && queueRef.current.length > 0) {
+            const nextTrack = queueRef.current[0];
+            setQueue((prev) => prev.slice(1));
+            setTransitionStatus("Loading next track...");
+            void handleLoadToDeck(fromDeck, nextTrack);
+          } else {
+            setArmedMix(false);
+            setTransitionStatus(null);
+          }
+        }
+        return;
+      }
+
+      const aState = deckARef.current;
+      const bState = deckBRef.current;
+      let fromDeck: DeckId;
+      let toDeck: DeckId;
+
+      if (aState.isPlaying && !bState.isPlaying) {
+        fromDeck = "A";
+        toDeck = "B";
+      } else if (bState.isPlaying && !aState.isPlaying) {
+        fromDeck = "B";
+        toDeck = "A";
+      } else if (aState.isPlaying && bState.isPlaying) {
+        fromDeck = crossfaderRef.current <= 0 ? "A" : "B";
+        toDeck = fromDeck === "A" ? "B" : "A";
+      } else {
+        setTransitionStatus("Play a deck to start");
+        return;
+      }
+
+      const fromState = fromDeck === "A" ? aState : bState;
+      const toState = toDeck === "A" ? aState : bState;
+      if (!fromState.track) {
+        setTransitionStatus("No playing track");
+        return;
+      }
+      if (!toState.track || toState.isLoadingTrack) {
+        setTransitionStatus(`Waiting for Deck ${toDeck}`);
+        return;
+      }
+
+      const fromAudio = fromDeck === "A" ? audioEngine.deckA : audioEngine.deckB;
+      const toAudio = toDeck === "A" ? audioEngine.deckA : audioEngine.deckB;
+      const setToState = toDeck === "A" ? setDeckA : setDeckB;
+
+      const plan = computeTransitionPlan({
+        outgoingDuration: fromState.track.duration,
+        outgoingBpm: fromState.track.bpm,
+        outgoingPlaybackRate: fromState.playbackRate,
+        sweetSpotOut: fromState.track.sweet_spot_out,
+        sweetSpotIn: toState.track.sweet_spot_in,
+        transitionBeats: transitionBeatsRef.current,
+      });
+
+      const nowTime = fromAudio.getCurrentTime();
+      const remaining = plan.triggerAtTime - nowTime;
+      if (remaining > 0) {
+        setTransitionStatus(`Mix in ${remaining.toFixed(1)}s`);
+        return;
+      }
+
+      // Start sweep phase
+      if (fromState.track.bpm > 0 && toState.track.bpm > 0) {
+        const targetEffectiveBpm = fromState.track.bpm * fromState.playbackRate;
+        const nextRate = syncPlaybackRate(toState.track.bpm, targetEffectiveBpm);
+        toAudio.setPlaybackRate(nextRate);
+        setToState((prev) => ({ ...prev, playbackRate: nextRate }));
+      }
+
+      const entrySeek =
+        fromState.track.bpm > 0 && toState.track.bpm > 0
+          ? phaseAlignedSeekTime(
+              plan.entryTime,
+              toState.track.bpm,
+              toState.track.beat_offset ?? 0,
+              nowTime,
+              fromState.track.bpm,
+              fromState.track.beat_offset ?? 0,
+              toState.track.duration
+            )
+          : Math.max(0, Math.min(toState.track.duration, plan.entryTime));
+
+      toAudio.seek(entrySeek);
+      void toAudio.play();
+      setToState((prev) => ({ ...prev, isPlaying: true }));
+
+      sweepStateRef.current = {
+        fromDeck,
+        toDeck,
+        startedAtMs: performance.now(),
+        durationMs: Math.max(200, plan.transitionSeconds * 1000),
+      };
+      setTransitionStatus("Sweeping...");
+    }, 50);
+
+    return () => window.clearInterval(timer);
+  }, [armedMix, handleLoadToDeck]);
+
   const handleTriggerStemSplit = useCallback(
     async (trackId: string) => {
       try {
@@ -685,6 +943,9 @@ export function App() {
           onPlaybackRateChange={(r) => void handlePlaybackRateChange("A", r)}
           onLoopSelect={(beats) => void handleLoopSelect("A", beats)}
           onHotCuesUpdated={handleHotCuesUpdated}
+          onSweetSpotUpdated={handleSweetSpotUpdated}
+          onBeatRollStart={(fraction) => handleBeatRollStart("A", fraction)}
+          onBeatRollEnd={() => handleBeatRollEnd("A")}
           onTriggerStemSplit={(id) => void handleTriggerStemSplit(id)}
           onReloadStems={() => void handleReloadStems("A")}
           onError={showError}
@@ -694,6 +955,12 @@ export function App() {
           crossfader={crossfader}
           onCrossfaderChange={handleCrossfaderChange}
           onEnsureAudio={ensureAudio}
+          armedMix={armedMix}
+          transitionBeats={transitionBeats}
+          transitionStatus={transitionStatus}
+          canArmMix={Boolean(deckA.track && deckB.track)}
+          onToggleArmMix={() => setArmedMix((prev) => !prev)}
+          onTransitionBeatsChange={setTransitionBeats}
         />
 
         <Deck
@@ -718,6 +985,9 @@ export function App() {
           onPlaybackRateChange={(r) => void handlePlaybackRateChange("B", r)}
           onLoopSelect={(beats) => void handleLoopSelect("B", beats)}
           onHotCuesUpdated={handleHotCuesUpdated}
+          onSweetSpotUpdated={handleSweetSpotUpdated}
+          onBeatRollStart={(fraction) => handleBeatRollStart("B", fraction)}
+          onBeatRollEnd={() => handleBeatRollEnd("B")}
           onTriggerStemSplit={(id) => void handleTriggerStemSplit(id)}
           onReloadStems={() => void handleReloadStems("B")}
           onError={showError}
@@ -739,6 +1009,9 @@ export function App() {
 
         <CrateLibrary
           tracks={tracks}
+          queue={queue}
+          autoMix={autoMix}
+          guestRequests={guestRequests}
           onTracksMerged={(incoming) =>
             setTracks((prev) => {
               const map = new Map(prev.map((t) => [t.id, t]));
@@ -760,6 +1033,13 @@ export function App() {
           onLoadToDeck={(deckId, track) => void handleLoadToDeck(deckId, track)}
           onTriggerStemSplit={(id) => void handleTriggerStemSplit(id)}
           onSplitAllStems={() => void handleSplitAllStems()}
+          onToggleAutoMix={() => setAutoMix((prev) => !prev)}
+          onAddToQueue={(track) => setQueue((prev) => [...prev, track])}
+          onRemoveFromQueue={(index) =>
+            setQueue((prev) => prev.filter((_, i) => i !== index))
+          }
+          onClearQueue={() => setQueue([])}
+          onDismissGuestRequest={(reqId) => void handleDismissGuestRequest(reqId)}
           onError={showError}
         />
       </div>
@@ -780,6 +1060,11 @@ export function App() {
       )}
     </div>
   );
+}
+
+export function App() {
+  const isGuest = new URLSearchParams(window.location.search).get("guest") === "1";
+  return isGuest ? <GuestView /> : <DjConsole />;
 }
 
 export default App;

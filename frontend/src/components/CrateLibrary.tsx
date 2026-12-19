@@ -1,16 +1,24 @@
 import { useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
-import { FolderSearch, Search, Sparkles, Upload } from "lucide-react";
+import { FolderSearch, ListPlus, Search, Sparkles, Upload } from "lucide-react";
 import { scanFolders, uploadTrack } from "../api/client";
-import type { DeckId, TrackInfo } from "../types/dj";
+import type { DeckId, GuestRequest, TrackInfo } from "../types/dj";
 
 interface CrateLibraryProps {
   tracks: TrackInfo[];
+  queue: TrackInfo[];
+  autoMix: boolean;
+  guestRequests: GuestRequest[];
   onTracksMerged: (incoming: TrackInfo[]) => void;
   onTrackAdded: (track: TrackInfo) => void;
   onLoadToDeck: (deckId: DeckId, track: TrackInfo) => void;
   onTriggerStemSplit: (trackId: string) => void;
   onSplitAllStems: () => void;
+  onToggleAutoMix: () => void;
+  onAddToQueue: (track: TrackInfo) => void;
+  onRemoveFromQueue: (index: number) => void;
+  onClearQueue: () => void;
+  onDismissGuestRequest: (reqId: string) => void;
   onError: (msg: string) => void;
 }
 
@@ -31,11 +39,19 @@ function formatDuration(seconds: number): string {
 
 export function CrateLibrary({
   tracks,
+  queue,
+  autoMix,
+  guestRequests,
   onTracksMerged,
   onTrackAdded,
   onLoadToDeck,
   onTriggerStemSplit,
   onSplitAllStems,
+  onToggleAutoMix,
+  onAddToQueue,
+  onRemoveFromQueue,
+  onClearQueue,
+  onDismissGuestRequest,
   onError,
 }: CrateLibraryProps) {
   const [folderPath, setFolderPath] = useState("");
@@ -261,6 +277,15 @@ export function CrateLibrary({
                         >
                           Load B
                         </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => onAddToQueue(track)}
+                          title="Add to Up Next Queue"
+                        >
+                          <ListPlus size={12} />
+                          <span>+ Queue</span>
+                        </button>
                         {track.stems_status !== "ready" && (
                           <button
                             type="button"
@@ -281,6 +306,114 @@ export function CrateLibrary({
             )}
           </tbody>
         </table>
+      </div>
+
+      {/* Up Next Queue Strip */}
+      <div className="subpanel">
+        <div className="subpanel-header">
+          <span>Up Next Queue ({queue.length})</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${autoMix ? "btn-primary" : ""}`}
+              onClick={onToggleAutoMix}
+              title="Automatically load next queued track and re-arm transitions"
+            >
+              Auto-Mix: {autoMix ? "ON" : "OFF"}
+            </button>
+            {queue.length > 0 && (
+              <button type="button" className="btn btn-sm" onClick={onClearQueue}>
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+        {queue.length === 0 ? (
+          <div style={{ color: "var(--text-muted)", fontSize: 12 }}>
+            Queue is empty. Click &ldquo;+ Queue&rdquo; on any track above.
+          </div>
+        ) : (
+          <div className="queue-strip">
+            {queue.map((item, idx) => (
+              <div key={`${item.id}-${idx}`} className="queue-chip">
+                <span className="queue-chip-index">{idx + 1}.</span>
+                <span className="queue-chip-title" title={item.title}>
+                  {item.title}
+                </span>
+                <button
+                  type="button"
+                  className="queue-chip-remove"
+                  onClick={() => onRemoveFromQueue(idx)}
+                  aria-label={`Remove ${item.title} from queue`}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Guest Requests Panel */}
+      <div className="subpanel">
+        <div className="subpanel-header">
+          <span>Guest Requests ({guestRequests.length})</span>
+          <span style={{ fontSize: 10, color: "var(--text-muted)" }}>Live • 4s poll</span>
+        </div>
+        {guestRequests.length === 0 ? (
+          <div style={{ color: "var(--text-muted)", fontSize: 12 }}>
+            No guest requests yet. Share the Guest Link from the top bar.
+          </div>
+        ) : (
+          <div className="guest-requests-list">
+            {guestRequests.map((req) => {
+              const matchedTrack = tracks.find((t) => t.id === req.track_id);
+              return (
+                <div key={req.id} className="guest-request-row">
+                  <div className="guest-request-info">
+                    <span className="guest-request-title">{req.title}</span>
+                    <span className="guest-request-meta">
+                      by {req.guest_name || "Guest"} • ▲ {req.votes}
+                    </span>
+                  </div>
+                  <div className="guest-request-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-deck-a"
+                      disabled={!matchedTrack}
+                      onClick={() => matchedTrack && onLoadToDeck("A", matchedTrack)}
+                    >
+                      Load A
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-deck-b"
+                      disabled={!matchedTrack}
+                      onClick={() => matchedTrack && onLoadToDeck("B", matchedTrack)}
+                    >
+                      Load B
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!matchedTrack}
+                      onClick={() => matchedTrack && onAddToQueue(matchedTrack)}
+                    >
+                      + Queue
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => onDismissGuestRequest(req.id)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </section>
   );

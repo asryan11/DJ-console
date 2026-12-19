@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Pause, Play, RotateCcw, Sparkles } from "lucide-react";
-import { saveHotCues } from "../api/client";
+import { saveHotCues, saveSweetSpot } from "../api/client";
 import type { DeckAudio } from "../audio/DeckAudio";
 import type { DeckId, HotCue, StemName, TrackInfo } from "../types/dj";
 import { WaveformCanvas } from "./WaveformCanvas";
@@ -27,6 +27,13 @@ interface DeckProps {
   onPlaybackRateChange: (rate: number) => void;
   onLoopSelect: (beats: number | null) => void;
   onHotCuesUpdated: (trackId: string, cues: HotCue[]) => void;
+  onSweetSpotUpdated: (
+    trackId: string,
+    sweetSpotIn: number | null,
+    sweetSpotOut: number | null
+  ) => void;
+  onBeatRollStart: (fraction: number) => void;
+  onBeatRollEnd: () => void;
   onTriggerStemSplit: (trackId: string) => void;
   onReloadStems: () => void;
   onError: (message: string) => void;
@@ -35,6 +42,19 @@ interface DeckProps {
 const HOT_CUE_COLORS = ["#22d3ee", "#a855f7", "#f59e0b", "#22c55e"] as const;
 const LOOP_BEATS = [1, 2, 4, 8] as const;
 const BEAT_JUMPS = [-4, -1, 1, 4] as const;
+const BEAT_ROLLS: readonly { label: string; fraction: number }[] = [
+  { label: "1/2", fraction: 0.5 },
+  { label: "1/4", fraction: 0.25 },
+  { label: "1/8", fraction: 0.125 },
+];
+
+function formatSweetSpotTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
+}
 
 const STEM_META: readonly { key: StemName; label: string }[] = [
   { key: "vocals", label: "Vocals" },
@@ -73,11 +93,15 @@ export function Deck({
   onPlaybackRateChange,
   onLoopSelect,
   onHotCuesUpdated,
+  onSweetSpotUpdated,
+  onBeatRollStart,
+  onBeatRollEnd,
   onTriggerStemSplit,
   onReloadStems,
   onError,
 }: DeckProps) {
   const [elapsed, setElapsed] = useState(0);
+  const [activeRoll, setActiveRoll] = useState<number | null>(null);
   const [stemLevels, setStemLevels] = useState<Record<StemName, number>>({
     vocals: 1,
     drums: 1,
@@ -149,6 +173,41 @@ export function Deck({
       onHotCuesUpdated(track.id, updated.hot_cues);
     } catch (err) {
       onError(err instanceof Error ? err.message : "Failed to clear hot cue.");
+    }
+  };
+
+  const handleSetSweetSpot = async (kind: "in" | "out") => {
+    if (!track) return;
+    const now = deckAudio.getCurrentTime();
+    const nextIn = kind === "in" ? now : (track.sweet_spot_in ?? null);
+    const nextOut = kind === "out" ? now : (track.sweet_spot_out ?? null);
+    onSweetSpotUpdated(track.id, nextIn, nextOut);
+    try {
+      const updated = await saveSweetSpot(track.id, nextIn, nextOut);
+      onSweetSpotUpdated(
+        track.id,
+        updated.sweet_spot_in ?? null,
+        updated.sweet_spot_out ?? null
+      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to save sweet spot.");
+    }
+  };
+
+  const handleClearSweetSpot = async (kind: "in" | "out") => {
+    if (!track) return;
+    const nextIn = kind === "in" ? null : (track.sweet_spot_in ?? null);
+    const nextOut = kind === "out" ? null : (track.sweet_spot_out ?? null);
+    onSweetSpotUpdated(track.id, nextIn, nextOut);
+    try {
+      const updated = await saveSweetSpot(track.id, nextIn, nextOut);
+      onSweetSpotUpdated(
+        track.id,
+        updated.sweet_spot_in ?? null,
+        updated.sweet_spot_out ?? null
+      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to clear sweet spot.");
     }
   };
 
@@ -353,6 +412,97 @@ export function Deck({
               {beats > 0 ? `+${beats}` : beats}
             </button>
           ))}
+        </div>
+        <span className="control-label" style={{ marginLeft: 8 }}>Beat Roll</span>
+        <div className="beat-jump-buttons">
+          {BEAT_ROLLS.map(({ label, fraction }) => (
+            <button
+              key={label}
+              type="button"
+              className={`btn btn-sm ${activeRoll === fraction ? btnDeckClass + " active" : ""}`}
+              disabled={!track || isLoadingTrack}
+              onMouseDown={() => {
+                setActiveRoll(fraction);
+                onBeatRollStart(fraction);
+              }}
+              onMouseUp={() => {
+                setActiveRoll(null);
+                onBeatRollEnd();
+              }}
+              onMouseLeave={() => {
+                if (activeRoll !== null) {
+                  setActiveRoll(null);
+                  onBeatRollEnd();
+                }
+              }}
+              onTouchStart={(e) => {
+                e.preventDefault();
+                setActiveRoll(fraction);
+                onBeatRollStart(fraction);
+              }}
+              onTouchEnd={() => {
+                setActiveRoll(null);
+                onBeatRollEnd();
+              }}
+              onTouchCancel={() => {
+                setActiveRoll(null);
+                onBeatRollEnd();
+              }}
+              title={`Hold for ${label} beat roll (slip mode)`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="sweet-spot-row">
+        <span className="control-label">Sweet Spot</span>
+        <div className="sweet-spot-controls">
+          <div className="sweet-spot-group">
+            <button
+              type="button"
+              className={`btn btn-sm ${track?.sweet_spot_in != null ? "sweet-in-set" : ""}`}
+              disabled={!track || isLoadingTrack}
+              onClick={() => void handleSetSweetSpot("in")}
+              title="Set Mix-In Sweet Spot at current playhead"
+            >
+              Set In{track?.sweet_spot_in != null ? ` (${formatSweetSpotTime(track.sweet_spot_in)})` : ""}
+            </button>
+            {track?.sweet_spot_in != null && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void handleClearSweetSpot("in")}
+                title="Clear Mix-In Sweet Spot"
+                aria-label="Clear Mix-In Sweet Spot"
+              >
+                ×
+              </button>
+            )}
+          </div>
+          <div className="sweet-spot-group">
+            <button
+              type="button"
+              className={`btn btn-sm ${track?.sweet_spot_out != null ? "sweet-out-set" : ""}`}
+              disabled={!track || isLoadingTrack}
+              onClick={() => void handleSetSweetSpot("out")}
+              title="Set Mix-Out Sweet Spot at current playhead"
+            >
+              Set Out{track?.sweet_spot_out != null ? ` (${formatSweetSpotTime(track.sweet_spot_out)})` : ""}
+            </button>
+            {track?.sweet_spot_out != null && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void handleClearSweetSpot("out")}
+                title="Clear Mix-Out Sweet Spot"
+                aria-label="Clear Mix-Out Sweet Spot"
+              >
+                ×
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
