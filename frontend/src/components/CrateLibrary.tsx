@@ -58,6 +58,8 @@ export function CrateLibrary({
   const [searchQuery, setSearchQuery] = useState("");
   const [isScanning, setIsScanning] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
+  const [autoSplitOnDrop, setAutoSplitOnDrop] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -94,28 +96,51 @@ export function CrateLibrary({
     const list = Array.from(files);
     if (list.length === 0) return;
 
+    const validFiles: File[] = [];
+    for (const file of list) {
+      if (!isSupportedAudioFile(file)) {
+        onError(
+          `Unsupported file "${file.name}". Supported formats: ${ALLOWED_EXTENSIONS.join(", ")}.`
+        );
+      } else {
+        validFiles.push(file);
+      }
+    }
+    if (validFiles.length === 0) return;
+
     setIsUploading(true);
-    try {
-      for (const file of list) {
-        if (!isSupportedAudioFile(file)) {
-          onError(
-            `Unsupported file "${file.name}". Supported formats: ${ALLOWED_EXTENSIONS.join(", ")}.`
-          );
-          continue;
-        }
+    setUploadProgress({ done: 0, total: validFiles.length });
+    let nextIdx = 0;
+    let completed = 0;
+    const workerCount = Math.min(3, validFiles.length);
+
+    const runWorker = async () => {
+      while (nextIdx < validFiles.length) {
+        const file = validFiles[nextIdx++];
         try {
           const track = await uploadTrack(file);
           onTrackAdded(track);
+          if (autoSplitOnDrop && (track.stems_status === "not_split" || track.stems_status === "error")) {
+            onTriggerStemSplit(track.id);
+          }
         } catch (err) {
           onError(
             err instanceof Error
               ? `Upload failed for "${file.name}": ${err.message}`
               : `Upload failed for "${file.name}".`
           );
+        } finally {
+          completed += 1;
+          setUploadProgress({ done: completed, total: validFiles.length });
         }
       }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
     } finally {
       setIsUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -174,6 +199,17 @@ export function CrateLibrary({
           <Sparkles size={14} />
           <span>Split All</span>
         </button>
+        <label
+          style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)", cursor: "pointer" }}
+          title="Automatically queue stem separation when dropping songs"
+        >
+          <input
+            type="checkbox"
+            checked={autoSplitOnDrop}
+            onChange={(e) => setAutoSplitOnDrop(e.target.checked)}
+          />
+          <span>Auto-split on drop</span>
+        </label>
       </div>
 
       <div
@@ -197,9 +233,9 @@ export function CrateLibrary({
         <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
           <Upload size={15} />
           <span>
-            {isUploading
-              ? "Uploading & analyzing track..."
-              : "Drag & drop audio files here, or click to browse (.mp3, .wav, .m4a, .flac, .ogg)"}
+            {isUploading && uploadProgress
+              ? `Uploading & analyzing ${uploadProgress.done}/${uploadProgress.total}...`
+              : "Drag & drop multiple audio files here, or click to browse (.mp3, .wav, .m4a, .flac, .ogg)"}
           </span>
         </div>
         <input

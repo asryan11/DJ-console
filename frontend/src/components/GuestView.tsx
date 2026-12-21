@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import { Disc3, Search, ThumbsUp } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Disc3, Search, ThumbsUp, Upload } from "lucide-react";
 import {
   fetchGuestRequests,
   fetchTracks,
   submitGuestRequest,
+  uploadTrack,
   upvoteGuestRequest,
 } from "../api/client";
 import type { GuestRequest, TrackInfo } from "../types/dj";
@@ -23,7 +24,9 @@ export function GuestView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [pendingTrackId, setPendingTrackId] = useState<string | null>(null);
   const [justRequestedId, setJustRequestedId] = useState<string | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -94,6 +97,32 @@ export function GuestView() {
     }
   };
 
+  const handleUploadFiles = async (files: FileList) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    setErrorMsg(null);
+    let done = 0;
+    setUploadStatus(`Uploading 0/${list.length}...`);
+    let nextIdx = 0;
+    const workers = Math.min(3, list.length);
+    const runWorker = async () => {
+      while (nextIdx < list.length) {
+        const file = list[nextIdx++];
+        try {
+          const added = await uploadTrack(file);
+          setTracks((prev) => (prev.some((t) => t.id === added.id) ? prev : [added, ...prev]));
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : `Upload failed for ${file.name}`);
+        } finally {
+          done += 1;
+          setUploadStatus(`Uploading ${done}/${list.length}...`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: workers }, () => runWorker()));
+    setUploadStatus(null);
+  };
+
   return (
     <div className="guest-shell">
       <header className="topbar">
@@ -115,7 +144,7 @@ export function GuestView() {
       )}
 
       <section className="panel">
-        <div className="guest-form-row">
+        <div className="guest-form-row" style={{ flexWrap: "wrap" }}>
           <label className="control-label" htmlFor="guest-name-input">
             Your Name
           </label>
@@ -126,6 +155,28 @@ export function GuestView() {
             placeholder="Your name (optional)"
             value={guestName}
             onChange={(e) => setGuestName(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploadStatus !== null}
+          >
+            <Upload size={14} />
+            <span>{uploadStatus ?? "Send Songs from Phone"}</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".mp3,.wav,.m4a,.flac,.ogg,audio/*"
+            multiple
+            style={{ display: "none" }}
+            onChange={(e) => {
+              if (e.target.files) {
+                void handleUploadFiles(e.target.files);
+              }
+              e.target.value = "";
+            }}
           />
         </div>
       </section>
