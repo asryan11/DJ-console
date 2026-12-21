@@ -122,6 +122,8 @@ class LibraryService:
                 peaks=analysis.peaks,
                 key=analysis.key,
                 beat_offset=analysis.beat_offset,
+                sweet_spot_in=analysis.sweet_spot_in,
+                sweet_spot_out=analysis.sweet_spot_out,
             )
 
         new_tracks: list[TrackMetadata] = []
@@ -173,6 +175,8 @@ class LibraryService:
             peaks=analysis.peaks,
             key=analysis.key,
             beat_offset=analysis.beat_offset,
+            sweet_spot_in=analysis.sweet_spot_in,
+            sweet_spot_out=analysis.sweet_spot_out,
         )
         self.store.upsert(meta)
         return meta

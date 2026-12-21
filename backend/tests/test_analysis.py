@@ -105,3 +105,26 @@ def test_analyze_audio_details_silent_returns_empty_key_and_zero_offset(tmp_path
     assert result.bpm == 120.0
     assert result.key == ""
     assert result.beat_offset == 0.0
+
+
+def test_analyze_audio_details_auto_detects_sweet_spots(tmp_path: Path) -> None:
+    import numpy as np
+    import soundfile as sf
+
+    sr = 22050
+    t_intro = np.linspace(0, 12, 12 * sr, endpoint=False)
+    t_main = np.linspace(0, 20, 20 * sr, endpoint=False)
+    t_outro = np.linspace(0, 10, 10 * sr, endpoint=False)
+    intro = 0.05 * np.sin(2 * np.pi * 220 * t_intro)
+    main = 0.8 * np.sin(2 * np.pi * 440 * t_main)
+    outro = 0.05 * np.sin(2 * np.pi * 220 * t_outro)
+    audio = np.concatenate([intro, main, outro]).astype(np.float32)
+
+    wav_path = tmp_path / "structured_song.wav"
+    sf.write(str(wav_path), audio, sr)
+
+    result = analyze_audio_details(wav_path, num_peaks=200)
+    assert result.sweet_spot_in is not None
+    assert result.sweet_spot_out is not None
+    assert 10.0 <= result.sweet_spot_in <= 14.0
+    assert 30.0 <= result.sweet_spot_out <= 34.0

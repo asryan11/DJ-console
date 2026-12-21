@@ -65,6 +65,8 @@ class AudioAnalysisResult:
     peaks: list[float]
     key: str
     beat_offset: float
+    sweet_spot_in: float | None = None
+    sweet_spot_out: float | None = None
 
 
 def ensure_ffmpeg_on_path(cache_dir: Path | None = None) -> str:
@@ -228,8 +230,60 @@ def _compute_normalized_peaks(samples: np.ndarray, num_peaks: int) -> list[float
     return [round(float(val), 4) for val in normalized]
 
 
+def _snap_to_beat(time_sec: float, bpm: float, beat_offset: float, min_sec: float, max_sec: float) -> float:
+    """Snap a timestamp to the nearest detected beat grid line within [min_sec, max_sec]."""
+    if bpm <= 0.0:
+        return round(float(np.clip(time_sec, min_sec, max_sec)), 2)
+    period = 60.0 / bpm
+    k = round((time_sec - beat_offset) / period)
+    snapped = beat_offset + k * period
+    return round(float(np.clip(snapped, min_sec, max_sec)), 2)
+
+
+def _estimate_sweet_spots(
+    samples: np.ndarray, sr: int, duration_seconds: float, bpm: float, beat_offset: float
+) -> tuple[float | None, float | None]:
+    """Auto-detect beat-snapped Sweet Spot In (main drop/hook) and Out (outro) from RMS energy."""
+    if duration_seconds < 12.0 or float(np.max(np.abs(samples))) < SILENCE_THRESHOLD:
+        return None, None
+
+    frame_len = max(1, sr)
+    num_frames = samples.size // frame_len
+    if num_frames < 12:
+        return None, None
+
+    trimmed = samples[: num_frames * frame_len].reshape(num_frames, frame_len)
+    rms = np.sqrt(np.mean(trimmed * trimmed, axis=1))
+    ref_energy = float(np.percentile(rms, 85))
+    if ref_energy <= SILENCE_THRESHOLD:
+        return None, None
+
+    in_thresh = 0.62 * ref_energy
+    max_in_frame = max(1, int(num_frames * 0.65))
+    raw_in = 0.0
+    for idx in range(0, max_in_frame - 2):
+        if rms[idx] >= in_thresh and rms[idx + 1] >= in_thresh and rms[idx + 2] >= in_thresh:
+            raw_in = float(idx)
+            break
+
+    sweet_in = _snap_to_beat(raw_in, bpm, beat_offset, 0.0, duration_seconds * 0.7)
+
+    out_thresh = 0.50 * ref_energy
+    min_out_sec = min(duration_seconds - 2.0, sweet_in + 8.0)
+    raw_out = max(min_out_sec, duration_seconds - 12.0)
+    start_back = max(0, num_frames - 4)
+    min_back = min(start_back, int(min_out_sec))
+    for idx in range(start_back, min_back - 1, -1):
+        if rms[idx] >= out_thresh:
+            raw_out = float(idx + 1)
+            break
+
+    sweet_out = _snap_to_beat(raw_out, bpm, beat_offset, min_out_sec, max(min_out_sec, duration_seconds - 2.0))
+    return sweet_in, sweet_out
+
+
 def analyze_audio_details(file_path: Path, num_peaks: int = 1200) -> AudioAnalysisResult:
-    """Analyze an audio file and return duration, BPM, normalized peaks, key, and beat offset."""
+    """Analyze an audio file and return duration, BPM, normalized peaks, key, beat offset, and sweet spots."""
     if num_peaks <= 0:
         raise ValueError("num_peaks must be a positive integer.")
 
@@ -248,6 +302,7 @@ def analyze_audio_details(file_path: Path, num_peaks: int = 1200) -> AudioAnalys
     else:
         beat_offset = 0.0
     key = _estimate_key(window_samples, sr, window_duration)
+    sweet_spot_in, sweet_spot_out = _estimate_sweet_spots(samples, sr, duration_seconds, bpm, beat_offset)
 
     return AudioAnalysisResult(
         duration=duration_seconds,
@@ -255,6 +310,8 @@ def analyze_audio_details(file_path: Path, num_peaks: int = 1200) -> AudioAnalys
         peaks=peaks,
         key=key,
         beat_offset=beat_offset,
+        sweet_spot_in=sweet_spot_in,
+        sweet_spot_out=sweet_spot_out,
     )
 
 
