@@ -260,7 +260,10 @@ export function Deck({
   const rangeClass = deckId === "A" ? "range-a" : "range-b";
 
   return (
-    <section className={`panel ${deckClass}`} aria-label={`Deck ${deckId}`}>
+    <section
+      className={`panel ${deckClass}${isPlaying ? " deck-live" : ""}`}
+      aria-label={`Deck ${deckId}`}
+    >
       <div className="deck-header">
         <div style={{ minWidth: 0 }}>
           <span className={`deck-badge ${badgeClass}`}>DECK {deckId}</span>

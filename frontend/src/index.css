@@ -1232,3 +1232,18 @@ kbd {
   font-family: var(--font-mono);
   color: var(--text-secondary);
 }
+
+.deck-panel-a.deck-live {
+  border-color: rgba(0, 229, 255, 0.55);
+  box-shadow: 0 0 22px rgba(0, 229, 255, 0.14);
+}
+
+.deck-panel-b.deck-live {
+  border-color: rgba(255, 94, 126, 0.55);
+  box-shadow: 0 0 22px rgba(255, 94, 126, 0.14);
+}
+
+.status-badge.splitting,
+.status-badge.queued {
+  animation: rec-pulse 1.4s ease-in-out infinite;
+}

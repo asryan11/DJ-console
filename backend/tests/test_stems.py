@@ -280,7 +280,7 @@ def test_default_separator_wires_ffmpeg_torch_and_demucs(
         opts = recorded["demucs_opts"]
         assert isinstance(opts, list)
         assert "-n" in opts and "htdemucs" in opts
-        assert "--jobs" in opts and "3" in opts
+        assert "--jobs" in opts and "1" in opts
         for name in STEM_NAMES:
             path = svc.get_stem_path("t1", name)
             assert path is not None and path.exists()

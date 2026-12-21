@@ -168,7 +168,7 @@ class StemService:
                     "--overlap",
                     "0.1",
                     "--jobs",
-                    str(effective_threads),
+                    "1",
                     "-o",
                     str(tmp_demucs_out),
                     str(src),
