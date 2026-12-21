@@ -325,14 +325,14 @@ export function Mixer({
 
         <div className="eq-row">
           <div className="eq-row-head">
-            <span>SWEEP</span>
+            <span>WASH OUT</span>
             <span>
-              {Math.abs(sweepFx) < 0.04 ? "OFF" : `${Math.round(Math.abs(sweepFx) * 100)}%`}
+              {sweepFx < 0.03 ? "OFF" : `${Math.round(sweepFx * 100)}%`}
             </span>
           </div>
           <input
             type="range"
-            min={-1}
+            min={0}
             max={1}
             step={0.01}
             value={sweepFx}
@@ -345,8 +345,8 @@ export function Mixer({
               setSweepFx(0);
               void onEnsureAudio().then(() => audioEngine.setSweepFx(0));
             }}
-            aria-label="Sweep FX"
-            title="Noise Sweep FX (-1 to +1, double-click to reset)"
+            aria-label="Wash Out FX"
+            title="Wash Out FX: High-Pass Filter + Echo Tail (0% to 100%, double-click to reset)"
           />
         </div>
 
